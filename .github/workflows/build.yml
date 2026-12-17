@@ -568,6 +568,123 @@ jobs:
             fi
           fi
 
+      - name: Patch KSUN legacy for pre-4.14 kernel_read/kernel_write API & boot throne scan
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
+        working-directory: kernel_source
+        run: |
+          set -e
+          KSU_KERNEL_DIR=""
+          for cand in "${KSU_DIR}/kernel" "drivers/kernelsu"; do
+            if [ -d "$cand" ]; then KSU_KERNEL_DIR="$cand"; break; fi
+          done
+          [ -z "$KSU_KERNEL_DIR" ] && exit 0
+          export KSU_KERNEL_DIR
+
+          python3 - << 'PYEOF'
+          import os, re
+
+          root = os.environ["KSU_KERNEL_DIR"]
+
+          # 1. Replace direct 4.14+ kernel_read/kernel_write calls with compat wrappers
+          #    on Linux < 4.14 (kernel_compat.c already implements the pre-4.14 signature).
+          targets = [
+              "manager/apk_sign.c",
+              "manager/throne_tracker.c",
+              "policy/allowlist.c",
+              "runtime/ksud_integration.c",
+              "preinit/preinit.c",
+          ]
+          for rel in targets:
+              p = os.path.join(root, rel)
+              if not os.path.isfile(p):
+                  print(f"SKIP missing {p}")
+                  continue
+              with open(p, "r") as f:
+                  src = f.read()
+              orig = src
+              src = re.sub(r'\bkernel_read\s*\(', 'ksu_kernel_read_compat(', src)
+              src = re.sub(r'\bkernel_write\s*\(', 'ksu_kernel_write_compat(', src)
+              if src != orig:
+                  if 'compat/kernel_compat.h' not in src:
+                      src = '#include "compat/kernel_compat.h"\n' + src
+                  with open(p, "w") as f:
+                      f.write(src)
+                  n_r = src.count('ksu_kernel_read_compat(')
+                  n_w = src.count('ksu_kernel_write_compat(')
+                  print(f"PATCHED {rel}: read={n_r}, write={n_w}")
+
+          # 2. Ensure manager APK discovery runs on boot even when /data/adb/ksud is absent
+          #    or only a single packages.list rename occurs.
+          boot_c = os.path.join(root, "runtime/boot_event.c")
+          if os.path.isfile(boot_c):
+              with open(boot_c, "r") as f:
+                  src = f.read()
+              orig = src
+              src = src.replace("track_throne(true);", "track_throne(false);")
+              if "ksu_fallback_boot_work" not in src:
+                  fallback_code = """
+          static void ksu_fallback_boot_work_fn(struct work_struct *work)
+          {
+          \tif (!ksu_boot_completed) {
+          \t\tpr_info("ksud absent; running fallback throne scan\\n");
+          \t\tksu_boot_completed = true;
+          \t\ttrack_throne(false);
+          \t}
+          }
+
+          static DECLARE_DELAYED_WORK(ksu_fallback_boot_work, ksu_fallback_boot_work_fn);
+          """
+                  fallback_code = "\n".join(l[10:] if l.startswith(" " * 10) else l for l in fallback_code.splitlines()) + "\n"
+                  anchor = "void on_post_fs_data(void)"
+                  if anchor in src:
+                      src = src.replace(anchor, fallback_code + "\n" + anchor, 1)
+                  call_anchor = "\tksu_selinux_hide_handle_post_fs_data();"
+                  if call_anchor in src:
+                      src = src.replace(
+                          call_anchor,
+                          call_anchor + "\n\tif (!ksu_ksud_present)\n\t\tschedule_delayed_work(&ksu_fallback_boot_work, msecs_to_jiffies(15000));",
+                          1,
+                      )
+              if src != orig:
+                  with open(boot_c, "w") as f:
+                      f.write(src)
+                  print("PATCHED runtime/boot_event.c for unconditional throne scan + fallback")
+
+          # 3. Run full scan (prune_only=false) on the first packages.list rename too
+          lsm_c = os.path.join(root, "hook/lsm_hooks.c")
+          if os.path.isfile(lsm_c):
+              with open(lsm_c, "r") as f:
+                  src = f.read()
+              if "track_throne(true);" in src:
+                  src = src.replace("track_throne(true);", "track_throne(false);")
+                  with open(lsm_c, "w") as f:
+                      f.write(src)
+                  print("PATCHED hook/lsm_hooks.c: track_throne(false)")
+
+          # 4. Sanity check: fail fast if any direct 4-arg kernel_read/kernel_write remains
+          leftover = []
+          for dirpath, _, filenames in os.walk(root):
+              if "nolibc" in dirpath or "compat" in dirpath:
+                  continue
+              for fn in filenames:
+                  if not fn.endswith((".c", ".h")):
+                      continue
+                  fp = os.path.join(dirpath, fn)
+                  with open(fp, "r", errors="replace") as f:
+                      for idx, line in enumerate(f, 1):
+                          s = line.strip()
+                          if s.startswith("//") or s.startswith("*"):
+                              continue
+                          if re.search(r'\b(kernel_read|kernel_write)\s*\(', line):
+                              leftover.append(f"{fp}:{idx}: {s}")
+          if leftover:
+              print("ERROR: leftover direct kernel_read/kernel_write calls:")
+              for item in leftover:
+                  print(" ", item)
+              raise SystemExit(1)
+          print("OK: zero leftover direct kernel_read/kernel_write calls in KSU driver")
+          PYEOF
+
       - name: Backport path_umount into fs/namespace.c
         if: ${{ inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
@@ -695,9 +812,16 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: C9-Kernel-whyred-KSUN-119
-          path: |
-            ${{ env.OUTZIP }}
-            kernel_source/build.log
+          name: C9-Kernel-whyred-KSUN-${{ github.run_number }}
+          path: ${{ env.OUTZIP }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: C9-Kernel-whyred-build-log-${{ github.run_number }}
+          path: kernel_source/build.log
           if-no-files-found: warn
           retention-days: 30
