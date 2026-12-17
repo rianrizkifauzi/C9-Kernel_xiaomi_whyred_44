@@ -30,7 +30,7 @@ PATCH_VBMETA_FLAG=auto;
 ui_print " ";
 ui_print "**************************************";
 ui_print "*  C9 Custom Kernel for Whyred       *";
-ui_print "*  KernelSU-Next v33294              *";
+ui_print "*  KernelSU-Next legacy (v3.4.2+)    *";
 ui_print "**************************************";
 ui_print " ";
 

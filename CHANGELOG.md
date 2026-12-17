@@ -2,6 +2,16 @@ C9-Kernel-linux version-4.4
 Codename: Genesis
 Type: Stable
 
+Changelog R2.0 :
+
+_• Upgrade KernelSU-Next driver from legacy (v3.2.0) to upstream KernelSU-Next/KernelSU-Next@legacy HEAD (v3.4.2+ compatible)._
+_• Auto-detect KSU_VERSION from git commit count (30000+commits+289) with automatic manager minimum floor (33355)._
+_• Switch default hook strategy to backslashxx/JackA1ltman minimal syscall hooks (assets/syscall_hook_patches.sh) + seccomp filter_count._
+_• Preserve native UAPI v6 in legacy HEAD while keeping v3.4.2 fallback._
+_• Update SELinux compat (selinux_hide stub w/ second_stage & post_fs_data hooks, selinux_state/status_page fixes) and header compat for 4.4._
+_• Keep NetworkStack, WiFi HAL, and Zygisk sepolicy boot injection rules for whyred stability._
+_• Disable cross-repo auto-release so build artifact is tested locally first._
+
 Changelog R1.0 :
 
 _• First public release of C9-Kernel for Xiaomi Whyred (Redmi Note 5 Pro)._
@@ -26,13 +36,12 @@ _• Tested working: KernelSU-Next Manager v3.2.0 (33129), Zygisk Next 1.3.4-746
 Known Issues :
 
 _• Shamiko module not supported (deprecated for KSU; use Zygisk Next built-in DenyList instead)._
-_• Volume-key safe-mode trigger not active (input.c hook skipped due to context drift)._
-_• SUSFS not enabled in this build._
+_• SUSFS not enabled in this build by default._
 
 Credits :
 
 _• Base kernel by user-why-red (San-Kernel team)._
-_• KernelSU-Next driver by ThRE-Team & upstream KernelSU-Next/KernelSU-Next._
-_• Hook patches by kucingoranye._
+_• KernelSU-Next driver by upstream KernelSU-Next/KernelSU-Next._
+_• Minimal syscall hooks by backslashxx & JackA1ltman._
 _• Zygisk Next by 5ec1cff & Nullptr._
 _• AnyKernel3 by osm0sis._

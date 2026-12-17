@@ -1,4 +1,4 @@
-name: Build C9 Kernel KSUN
+name: Build C9 Kernel KSUN (Whyred 4.4)
 
 on:
   workflow_dispatch:
@@ -8,11 +8,11 @@ on:
         required: true
         default: 'user-why-red/android_kernel_xiaomi_sdm660_44'
       kernel_branch:
-        description: 'Kernel source branch (android-4.4-stable=clean+min hook patch, ksu-patches=full pre-patched)'
+        description: 'Kernel source branch (android-4.4-stable=clean San-Kernel, ksu-patches=pre-patched)'
         required: true
         default: 'android-4.4-stable'
       kernel_commit:
-        description: 'Pin kernel source to specific commit SHA (use "head" for latest). e0183e3c was last confirmed booting build (run #11).'
+        description: 'Pin kernel source to specific commit SHA (use "head" for latest). e0183e3c was confirmed booting.'
         required: true
         default: 'e0183e3c'
       defconfig:
@@ -20,11 +20,11 @@ on:
         required: true
         default: 'auto'
       ksun_repo:
-        description: 'KernelSU implementation (ThRE-Team/KernelSU-Next=v3.2.0 manager match | rsuntk/KernelSU=non-GKI legacy)'
+        description: 'KernelSU implementation (KernelSU-Next/KernelSU-Next = upstream | ThRE-Team/KernelSU-Next = ThRE fork)'
         required: true
-        default: 'ThRE-Team/KernelSU-Next'
+        default: 'KernelSU-Next/KernelSU-Next'
       ksun_branch:
-        description: 'KernelSU tag/branch. legacy = branch dengan struktur folder lengkap (manager/, hook/, core/) match Kbuild. Tag v3.2.0-legacy BROKEN (file flat).'
+        description: 'KernelSU tag/branch. legacy = rolling non-GKI branch (REQUIRED for non-GKI 4.4 + latest Manager v3.4.2+) | v3.4.2 = GKI stable (breaks non-GKI hook).'
         required: true
         default: 'legacy'
       ksun_commit:
@@ -42,25 +42,49 @@ on:
         type: choice
         options: ['true', 'false']
       hook_strategy:
-        description: 'Hook strategy: kucingoranye_patch (apply .patch file via git apply, RECOMMENDED), full (5 hooks awk inject), minimal (1 hook), none'
+        description: 'Hook strategy: backslashxx (RECOMMENDED for LATEST manager on non-GKI: backslashxx/JackA1ltman minimal syscall hooks) | kucingoranye_patch (legacy manual hook) | minimal | full | none'
         required: true
-        default: 'kucingoranye_patch'
+        default: 'backslashxx'
         type: choice
-        options: ['kucingoranye_patch', 'minimal', 'full', 'none']
+        options: ['backslashxx', 'kucingoranye_patch', 'minimal', 'full', 'none']
+      pre_patched_kernel:
+        description: 'Skip cloning KernelSU + skip applying patches if true.'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['true', 'false']
+      use_llvm_linker:
+        description: 'Use LLD (LLVM linker) instead of GNU ld. MUST be false for kernel 4.4 (ld.lld produces empty built-in.o on 4.4).'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['true', 'false']
+      hook_patch_file:
+        description: 'kucingoranye patch file (only used if hook_strategy=kucingoranye_patch).'
+        required: false
+        default: 'kernel-4.4_4.9.patch'
+        type: choice
+        options: ['kernel-4.4_4.9.patch', 'kernel-4.19_5.4.patch', 'kernel-4.14.patch']
       skip_sig_fix:
         description: 'Skip 3-arg signature fix on ksu-patches branch (set true if branch already synced with rsuntk modern)'
         required: false
         default: 'false'
         type: choice
         options: ['true', 'false']
+      include_fbe_ksud:
+        description: 'Patch ksud path to /system/bin/ksud & bundle ksud v3.4.2 + init rc in AnyKernel3 (only needed if FBE blocks /data/adb/ksud at boot)'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['false', 'true']
       kernel_codename:
         description: 'Kernel codename (San-Kernel style branding, e.g. Genesis, Aurora, Phoenix)'
         required: false
         default: 'Genesis'
       kernel_relver:
-        description: 'Kernel release version (San-Kernel style, e.g. R1.0, R1.1.101)'
+        description: 'Kernel release version (San-Kernel style, e.g. R2.0, R2.1)'
         required: false
-        default: 'R1.0'
+        default: 'R2.0'
       enable_lto:
         description: 'LTO mode (off=no LTO, thin=ThinLTO parallel, full=Full LTO max optimize). WARNING: full LTO needs 16GB+ RAM and 2-3x build time.'
         required: false
@@ -74,17 +98,17 @@ on:
         type: choice
         options: ['true', 'false']
       enable_cid_spoof:
-        description: 'CID spoof for offer-anchor research. false=off (default). ioctl_only=Patch A only (block.c, SAFE — only user-space ioctl path). full=Patch A+B (block.c+mmc.c, RISKY — may break FBE on encrypted userdata, only test on burned device).'
+        description: 'CID spoof for offer-anchor research. false=off (default). ioctl_only=Patch A only (block.c, SAFE). full=Patch A+B (block.c+mmc.c, RISKY).'
         required: false
         default: 'false'
         type: choice
         options: ['false', 'ioctl_only', 'full']
       cid_spoof_xor_lo:
-        description: 'XOR mask for response[2] / raw_cid[2] (PSN low-16). Default 0x0000FFFF flips PSN low half. Hex string.'
+        description: 'XOR mask for response[2] / raw_cid[2] (PSN low-16). Default 0x0000FFFF. Hex string.'
         required: false
         default: '0x0000FFFF'
       cid_spoof_xor_hi:
-        description: 'XOR mask for response[3] / raw_cid[3] (PSN high-16). Default 0xFFFF0000 flips PSN high half. Hex string.'
+        description: 'XOR mask for response[3] / raw_cid[3] (PSN high-16). Default 0xFFFF0000. Hex string.'
         required: false
         default: '0xFFFF0000'
 
@@ -114,10 +138,7 @@ jobs:
             echo ""
             echo "Try one of these working sources for whyred (4.4):"
             echo "  - user-why-red/android_kernel_xiaomi_sdm660_44 @ android-4.4-stable"
-            echo "  - PotatoDevices/kernel_xiaomi_whyred @ <check branches>"
-            echo "  - Darkstar085/kernel_xiaomi_whyred @ <check branches>"
-            echo "  - Mina-Project/kernel_xiaomi_whyred @ <check branches>"
-            echo "  - meydiwahendra/android_kernel_xiaomi_whyred @ <check branches>"
+            echo "  - kucingoranye/android_kernel_xiaomi_sdm660_44 @ android-4.4-stable"
             exit 1
           fi
           echo "OK: kernel source reachable."
@@ -157,7 +178,6 @@ jobs:
             git clone --depth=1 -b "${{ inputs.kernel_branch }}" \
               "https://github.com/${{ inputs.kernel_repo }}.git" kernel_source
             cd kernel_source
-            # Fetch the specific commit shallowly
             git fetch --depth=1 origin "$KCOMMIT" || {
               echo "Direct fetch failed, expanding depth..."
               git fetch --depth=200 origin "${{ inputs.kernel_branch }}" 2>/dev/null || \
@@ -172,10 +192,11 @@ jobs:
           fi
 
           cd kernel_source
-          echo "KERNEL_VERSION=$(make kernelversion 2>/dev/null || echo unknown)" >> $GITHUB_ENV
+          KERNEL_VERSION=$(make kernelversion 2>/dev/null | tail -1 | tr -d '[:space:]' || echo unknown)
+          echo "KERNEL_VERSION=${KERNEL_VERSION}" >> $GITHUB_ENV
           echo "KERNEL_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
           echo "KERNEL_FULL_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
-          echo "Final kernel HEAD: $(git rev-parse --short HEAD)"
+          echo "Final kernel HEAD: $(git rev-parse --short HEAD), version: ${KERNEL_VERSION}"
 
       - name: Inject CID spoof (offer-anchor research)
         if: ${{ inputs.enable_cid_spoof != 'false' }}
@@ -186,8 +207,6 @@ jobs:
           XHI="${{ inputs.cid_spoof_xor_hi }}"
           echo "=== CID SPOOF mode=${{ inputs.enable_cid_spoof }} | xor_lo=${XLO} xor_hi=${XHI} ==="
 
-          # ---- Patch A: block.c ioctl path (SAFE - only user-space MMC_IOC_CMD, e.g. DroidGuard) ----
-          # 4.4 kernel: drivers/mmc/card/block.c ; 4.10+: drivers/mmc/core/block.c
           if [ -f drivers/mmc/card/block.c ] && grep -q "struct mmc_ioc_cmd \*ic = &idata->ic;" drivers/mmc/card/block.c; then
             BC="drivers/mmc/card/block.c"
           else
@@ -213,10 +232,14 @@ jobs:
             exit 1
           fi
 
-          # ---- Patch B: mmc.c raw_cid (RISKY - affects in-kernel CID incl. FBE crypto) ----
           if [ "${{ inputs.enable_cid_spoof }}" = "full" ]; then
-            MC="drivers/mmc/core/mmc.c"
-            if grep -q "mmc_decode_cid(struct mmc_card \*card)" "$MC"; then
+            MC=""
+            for cand in drivers/mmc/core/mmc.c drivers/mmc/card/mmc.c; do
+              if [ -f "$cand" ]; then MC="$cand"; break; fi
+            done
+            if [ -z "$MC" ]; then
+              echo "::warning::[B] mmc.c not found — skipping Patch B"
+            elif grep -q "mmc_decode_cid(struct mmc_card \*card)" "$MC"; then
               awk -v xlo="$XLO" -v xhi="$XHI" '
                 { print }
                 /mmc_decode_cid\(struct mmc_card \*card\)/ { infn = 1 }
@@ -246,7 +269,6 @@ jobs:
           echo "Available defconfigs:"
           ls -1 "${CONFIG_DIR}" 2>/dev/null || true
           echo ""
-          # Some sources nest configs under vendor/
           if [ -d "${CONFIG_DIR}/vendor" ]; then
             echo "(vendor/ subdir):"
             ls -1 "${CONFIG_DIR}/vendor"
@@ -254,7 +276,6 @@ jobs:
           fi
 
           if [ "$INPUT_DCFG" = "auto" ] || [ -z "$INPUT_DCFG" ]; then
-            # Try to autodetect a whyred/tulip defconfig
             CANDIDATES="whyred_defconfig whyred-perf_defconfig tulip_defconfig tulip-perf_defconfig sdm660_defconfig sdm660-perf_defconfig"
             FOUND=""
             for c in $CANDIDATES; do
@@ -283,7 +304,6 @@ jobs:
           echo "Using defconfig: ${DCFG_NAME}"
           echo "DCFG_PATH=${DCFG_PATH}" >> $GITHUB_ENV
           echo "DCFG_NAME=${DCFG_NAME}" >> $GITHUB_ENV
-          # Derive device codename from defconfig (e.g. whyred_defconfig -> whyred)
           DEVICE_CODENAME=$(basename "${DCFG_NAME}" | sed 's|_defconfig$||; s|-perf_defconfig$||; s|-perf$||; s|^vendor/||')
           echo "Device codename: ${DEVICE_CODENAME}"
           echo "DEVICE_CODENAME=${DEVICE_CODENAME}" >> $GITHUB_ENV
@@ -292,8 +312,12 @@ jobs:
         run: |
           mkdir -p toolchain
           git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/clang
+          echo "=== Verify ==="
+          ls toolchain/clang/bin/ | head -10
+          toolchain/clang/bin/clang --version
 
       - name: Clone KernelSU
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
           set -e
@@ -304,7 +328,6 @@ jobs:
           curl -LSs "https://raw.githubusercontent.com/${KSU_REPO}/${KSU_BRANCH}/kernel/setup.sh" \
             | bash -s "${KSU_BRANCH}"
 
-          # Determine which directory was created (rsuntk uses "KernelSU", KSUN uses "KernelSU-Next")
           if [ -d KernelSU ]; then
             KSU_DIR="KernelSU"
           elif [ -d KernelSU-Next ]; then
@@ -315,31 +338,33 @@ jobs:
           fi
 
           cd "${KSU_DIR}"
-          # Honor ksun_commit pin (setup.sh checks out latest tag which may have
-          # the selinux_state regression #1297 that breaks non-GKI 4.4). Pin to a
-          # known-good commit (e.g. fc33995cedc5) to avoid it.
-          KSU_PIN="${{ inputs.ksun_commit }}"
-          if [ -n "$KSU_PIN" ] && [ "$KSU_PIN" != "head" ] && [ "$KSU_PIN" != "HEAD" ]; then
-            echo "Pinning KSU to commit: $KSU_PIN"
-            git fetch --depth=1 origin "$KSU_PIN" 2>/dev/null || git fetch --unshallow 2>/dev/null || git fetch --depth=200 origin 2>/dev/null || true
-            git checkout "$KSU_PIN" || { echo "::error::Failed to checkout KSU commit $KSU_PIN"; git log --oneline -5; exit 1; }
-            echo "KSU now at: $(git rev-parse --short HEAD)"
+          KSU_COMMIT="${{ inputs.ksun_commit }}"
+          if [ -n "$KSU_COMMIT" ] && [ "$KSU_COMMIT" != "head" ] && [ "$KSU_COMMIT" != "HEAD" ]; then
+            echo "  Pinning KSU to commit: $KSU_COMMIT"
+            git fetch --unshallow 2>/dev/null || git fetch --depth=200 origin 2>/dev/null || true
+            git checkout "$KSU_COMMIT" || {
+              echo "::error::Failed to checkout KSU commit $KSU_COMMIT"
+              git log --oneline -5
+              exit 1
+            }
+            echo "  ✅ KSU pinned to $(git rev-parse --short HEAD)"
           fi
+
           KSUN_VER=$(git describe --tags --abbrev=0 2>/dev/null || git rev-parse --short HEAD)
           echo "KSUN_VERSION=${KSUN_VER}" >> $GITHUB_ENV
           echo "KSU_DIR=${KSU_DIR}" >> $GITHUB_ENV
           echo "KernelSU directory: ${KSU_DIR}, version: ${KSUN_VER}"
 
       - name: Detect KSU hooks integration mode
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
           set -e
-          # Check if kernel source already has KSU manual hook calls (e.g. ksu-patches branch)
           if grep -rq "ksu_handle_execveat\|ksu_handle_faccessat\|ksu_handle_stat" fs/ 2>/dev/null; then
             echo "✅ Manual KSU hooks already exist in kernel source"
             echo "KSU_HOOK_MODE=manual_existing" >> $GITHUB_ENV
           else
-            echo "⚙️  Clean kernel source - will inject MINIMAL hooks (only execveat)"
+            echo "⚙️  Clean kernel source - will inject hooks (${{ inputs.hook_strategy }})"
             echo "KSU_HOOK_MODE=minimal_inject" >> $GITHUB_ENV
           fi
 
@@ -348,7 +373,7 @@ jobs:
         working-directory: kernel_source
         run: |
           set -e
-          echo "=== Fixing hook signature mismatch (rsuntk expects 3-arg ksu_handle_stat) ==="
+          echo "=== Fixing hook signature mismatch ==="
           if grep -q "ksu_handle_stat(&dfd, &filename);" fs/stat.c; then
             sed -i 's|extern int ksu_handle_stat(int \*dfd, const char __user \*\*filename_user);|extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);|' fs/stat.c
             sed -i 's|ksu_handle_stat(&dfd, &filename);|ksu_handle_stat(\&dfd, \&filename, NULL);|' fs/stat.c
@@ -356,46 +381,24 @@ jobs:
           fi
 
       - name: Apply kucingoranye/kernel_patches (manual_hook + path_umount backport)
-        if: ${{ inputs.hook_strategy == 'kucingoranye_patch' }}
+        if: ${{ inputs.hook_strategy == 'kucingoranye_patch' && inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
           set -e
           echo "=== Strategy: apply kucingoranye/kernel_patches ==="
-          echo "Source: https://github.com/kucingoranye/kernel_patches"
-          echo ""
-
           BASE_URL="https://raw.githubusercontent.com/kucingoranye/kernel_patches/main"
-          HOOK_PATCH_URL="${BASE_URL}/manual_hook-rksu-ksun/kernel-4.4_4.9.patch"
+          HOOK_PATCH_FILE="${{ inputs.hook_patch_file }}"
+          HOOK_PATCH_FILE="${HOOK_PATCH_FILE:-kernel-4.4_4.9.patch}"
+          HOOK_PATCH_URL="${BASE_URL}/manual_hook-rksu-ksun/${HOOK_PATCH_FILE}"
           UMOUNT_PATCH_URL="${BASE_URL}/path_umount/backport-path_umount.patch"
 
-          # Download patches
           curl -sSL "$HOOK_PATCH_URL" -o /tmp/manual-hook.patch
           curl -sSL "$UMOUNT_PATCH_URL" -o /tmp/path_umount.patch
 
-          echo "manual-hook.patch:"
-          ls -la /tmp/manual-hook.patch
-          head -5 /tmp/manual-hook.patch
-          echo ""
-          echo "path_umount.patch:"
-          ls -la /tmp/path_umount.patch
-          head -5 /tmp/path_umount.patch
-          echo ""
-
-          # Apply hook patch
-          echo "=== Apply manual hook patch ==="
           if patch -p1 --forward --fuzz=3 --no-backup-if-mismatch < /tmp/manual-hook.patch; then
             echo "✅ Manual hook patch applied cleanly"
           else
-            echo "::warning::Manual hook patch had rejects:"
             REJECTS=$(find . -name "*.rej" 2>/dev/null)
-            for f in $REJECTS; do
-              echo "--- $f ---"
-              cat "$f"
-              echo ""
-            done
-
-            # Critical files: exec.c, stat.c, open.c, read_write.c, reboot.c, selinux/hooks.c
-            # Non-critical: drivers/input/input.c (volume-key safe-mode trigger only)
             CRITICAL_REJECT=0
             for crit in "fs/exec.c.rej" "fs/stat.c.rej" "fs/open.c.rej" "fs/read_write.c.rej" "kernel/reboot.c.rej" "security/selinux/hooks.c.rej"; do
               if echo "$REJECTS" | grep -q "$crit"; then
@@ -403,52 +406,67 @@ jobs:
                 CRITICAL_REJECT=1
               fi
             done
-
             if [ "$CRITICAL_REJECT" -eq 1 ]; then
-              echo "::error::Cannot proceed with critical rejects"
               exit 1
             fi
-
-            echo "::warning::Only non-critical input.c reject — proceeding without input hook"
-            echo "Note: ksu_input_hook (volume-key safe-mode trigger) will NOT work on this build"
-            # clean rejects to keep tree tidy
             find . -name "*.rej" -delete 2>/dev/null
             find . -name "*.orig" -delete 2>/dev/null
           fi
+
+          patch -p1 --forward --fuzz=3 --no-backup-if-mismatch < /tmp/path_umount.patch || true
+
+      - name: Apply backslashxx minimal syscall hooks (RECOMMENDED for latest Manager)
+        if: ${{ inputs.hook_strategy == 'backslashxx' && inputs.pre_patched_kernel != 'true' }}
+        working-directory: kernel_source
+        run: |
+          set -e
+          echo "=== Strategy: backslashxx / JackA1ltman minimal syscall hooks ==="
+          echo "This is the KSU-Next-dev-recommended hook method for non-GKI + latest Manager."
+          echo "Source (vendored): builder/assets/syscall_hook_patches.sh"
           echo ""
 
-          # Apply path_umount backport
-          echo "=== Apply path_umount backport ==="
-          if patch -p1 --forward --fuzz=3 --no-backup-if-mismatch < /tmp/path_umount.patch; then
-            echo "✅ path_umount backport applied"
-          else
-            echo "::warning::path_umount backport had rejects (might already be in tree):"
-            find . -name "*.rej" 2>/dev/null | head -5
-            # Don't exit - Kbuild has fallback inject for this
+          if [ ! -e drivers/kernelsu ]; then
+            KSU_KDIR=""
+            for cand in "${KSU_DIR}/kernel" "KernelSU-Next/kernel" "KernelSU/kernel"; do
+              if [ -d "$cand" ]; then KSU_KDIR="$cand"; break; fi
+            done
+            if [ -n "$KSU_KDIR" ]; then
+              ln -sf "$(realpath --relative-to=drivers "$KSU_KDIR")" drivers/kernelsu
+              echo "  Created symlink drivers/kernelsu -> $KSU_KDIR"
+            else
+              echo "::error::Cannot locate KSU kernel dir to symlink drivers/kernelsu"
+              exit 1
+            fi
           fi
+          echo "  drivers/kernelsu resolves to: $(readlink -f drivers/kernelsu 2>/dev/null || echo '?')"
+          echo "  KSU exported ksu_handle_* symbols:"
+          grep -rho "ksu_handle_[a-z_]*" drivers/kernelsu/ 2>/dev/null | sort -u | head -30 || true
+          echo ""
+
+          PREEXIST=$(grep -rl "ksu_handle_execveat\|ksu_handle_faccessat" fs/ 2>/dev/null || true)
+          if [ -n "$PREEXIST" ]; then
+            echo "::error::Kernel source already contains KSU hooks in: $PREEXIST"
+            echo "::error::Use a CLEAN branch (android-4.4-stable) with hook_strategy=backslashxx."
+            exit 1
+          fi
+
+          cp "$GITHUB_WORKSPACE/builder/assets/syscall_hook_patches.sh" /tmp/syscall_hook_patches.sh
+          chmod +x /tmp/syscall_hook_patches.sh
+          bash /tmp/syscall_hook_patches.sh
 
           echo ""
           echo "=== Verify hooks landed ==="
-          for f in fs/exec.c fs/stat.c fs/open.c fs/read_write.c kernel/reboot.c drivers/input/input.c security/selinux/hooks.c; do
-            if [ -f "$f" ]; then
-              n=$(grep -c "ksu_handle_\|is_ksu_transition\|CONFIG_KSU" "$f" 2>/dev/null || echo 0)
-              echo "  $f: $n KSU refs"
-            fi
+          FAIL=0
+          for f in fs/exec.c fs/open.c fs/stat.c; do
+            n=$(grep -c "ksu_handle_" "$f" 2>/dev/null || echo 0)
+            echo "  $f: $n ksu_handle refs"
+            [ "$n" -eq 0 ] && FAIL=1
           done
-
-          echo ""
-          echo "=== fs/namespace.c path_umount check ==="
-          if grep -q "^int path_umount" fs/namespace.c; then
-            echo "  ✅ path_umount injected"
-          else
-            echo "  ⚠️  path_umount NOT FOUND — Kbuild fallback will try"
+          if [ "$FAIL" -eq 1 ]; then
+            echo "::error::Core hook (exec/open/stat) missing after backslashxx patch — aborting."
+            exit 1
           fi
-
-          echo ""
-          echo "=== Defconfig CONFIG_KSU check ==="
-          # Patch should have already added these to whyred_defconfig
-          DCFG_PATH="${DCFG_PATH:-arch/arm64/configs/whyred_defconfig}"
-          grep -E "CONFIG_KSU|CONFIG_KPROBES" "$DCFG_PATH" || echo "  (no KSU/KPROBES lines yet)"
+          echo "  ✅ Core syscall hooks present."
 
       - name: Inject MINIMAL execveat hook into clean kernel source
         if: ${{ env.KSU_HOOK_MODE == 'minimal_inject' && inputs.ksun_repo == 'rsuntk/KernelSU' && inputs.hook_strategy == 'minimal' }}
@@ -456,147 +474,58 @@ jobs:
         run: |
           set -e
           echo "=== Strategy: inject ONLY ksu_handle_execveat hook in fs/exec.c ==="
-          echo "Surface area minimal -> isolated bug surface if bootloop"
-          echo ""
-
-          if [ ! -f fs/exec.c ]; then
-            echo "::error::fs/exec.c not found"; exit 1
-          fi
-          if grep -q "ksu_handle_execveat" fs/exec.c; then
-            echo "  ⚠️  hook already present, skipping"
-            exit 0
-          fi
-
-          # Detect target function name
+          if grep -q "ksu_handle_execveat" fs/exec.c; then exit 0; fi
           if grep -q "^static int do_execveat_common(int fd, struct filename" fs/exec.c; then
             TGT="do_execveat_common"
           elif grep -q "^static int __do_execve_file(int fd, struct filename" fs/exec.c; then
             TGT="__do_execve_file"
           else
-            echo "::error::Cannot find execveat function in fs/exec.c"
-            grep -n "^static int.*int fd, struct filename" fs/exec.c | head -5
-            exit 1
+            echo "::error::Cannot find execveat function in fs/exec.c"; exit 1
           fi
-          echo "  Target function: ${TGT}"
-
-          # Use awk for reliable multi-line injection (no python heredoc indent issues)
           cp fs/exec.c fs/exec.c.bak
           awk -v tgt="$TGT" '
-          BEGIN {
-            inserted_extern = 0
-            after_func_sig = 0
-            inserted_hook = 0
-            in_includes = 1
-            last_include_line = ""
-          }
-          # Track end of #include block: insert extern decls after last #include
-          /^#include/ {
-            if (in_includes) {
-              print
-              last_include_line = NR
-              next
-            }
-          }
-          # First non-include line after include block
-          {
-            if (in_includes && last_include_line != "" && !/^#include/ && !/^[[:space:]]*$/) {
-              # Print extern decls
+          BEGIN { in_includes=1; last_include_line=""; after_func_sig=0 }
+          /^#include/ { if (in_includes) { print; last_include_line=NR; next } }
+          { if (in_includes && last_include_line!="" && !/^#include/ && !/^[[:space:]]*$/) {
               print ""
-              print "// KSU manual hook (minimal injection)"
               print "extern bool ksu_execveat_hook __read_mostly;"
-              print "extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,"
-              print "                                void *envp, int *flags);"
-              print "extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,"
-              print "                                         void *argv, void *envp, int *flags);"
+              print "extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);"
+              print "extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);"
               print ""
-              in_includes = 0
-              inserted_extern = 1
-            }
-          }
-          # Detect target function start (multi-line signature)
-          $0 ~ ("^static int " tgt "\\(int fd, struct filename") {
-            print
-            after_func_sig = 1
-            next
-          }
-          # After function signature, find opening brace alone on line
+              in_includes=0
+          } }
+          $0 ~ ("^static int " tgt "\\(int fd, struct filename") { print; after_func_sig=1; next }
           after_func_sig && /^\{$/ {
-            print
-            print "\tif (likely(ksu_execveat_hook))"
-            print "\t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);"
-            print "\telse"
-            print "\t\tksu_handle_execveat_sucompat(&fd, &filename, NULL, NULL, NULL);"
-            after_func_sig = 0
-            inserted_hook = 1
-            next
+              print
+              print "\tif (likely(ksu_execveat_hook))"
+              print "\t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);"
+              print "\telse"
+              print "\t\tksu_handle_execveat_sucompat(&fd, &filename, NULL, NULL, NULL);"
+              after_func_sig=0
+              next
           }
           { print }
-          END {
-            if (!inserted_extern) {
-              print "AWK: extern not inserted (in_includes=" in_includes ", last_inc=" last_include_line ")" > "/dev/stderr"
-              exit 1
-            }
-            if (!inserted_hook) {
-              print "AWK: hook call not inserted" > "/dev/stderr"
-              exit 1
-            }
-          }
           ' fs/exec.c.bak > fs/exec.c
-
-          if [ $? -ne 0 ]; then
-            echo "::error::awk injection failed; restoring backup"
-            mv fs/exec.c.bak fs/exec.c
-            exit 1
-          fi
-
-          echo ""
-          echo "=== Verification ==="
-          if grep -q "ksu_handle_execveat" fs/exec.c; then
-            echo "  ✅ Hook injection successful"
-            echo ""
-            echo "  --- extern decls ---"
-            grep -n "extern.*ksu_handle_execveat\|extern bool ksu_execveat_hook" fs/exec.c
-            echo ""
-            echo "  --- call site ---"
-            grep -n -B1 -A1 "ksu_handle_execveat(&fd" fs/exec.c | head -10
-          else
-            echo "::error::Hook injection failed (no marker in output)"
-            mv fs/exec.c.bak fs/exec.c
-            exit 1
-          fi
           rm -f fs/exec.c.bak
 
-      - name: Inject FULL multi-hook (5 hooks compatible with rsuntk modern manager)
+      - name: Inject FULL multi-hook (legacy fallback)
         if: ${{ env.KSU_HOOK_MODE == 'minimal_inject' && inputs.hook_strategy == 'full' }}
         working-directory: kernel_source
         run: |
           set -e
-          echo "=== Strategy: inject FULL hooks for rsuntk modern manager compat ==="
-          echo "Hooks: ksu_handle_execveat, ksu_handle_stat, ksu_handle_faccessat, ksu_handle_vfs_read, ksu_handle_input_handle_event"
-          echo ""
-
-          # ===== HOOK 1: execveat (fs/exec.c) =====
-          if [ ! -f fs/exec.c ]; then
-            echo "::error::fs/exec.c not found"; exit 1
-          fi
-          if grep -q "ksu_handle_execveat" fs/exec.c; then
-            echo "  ⚠️  exec.c hook already present, skipping"
-          else
+          echo "=== Strategy: inject FULL hooks ==="
+          if ! grep -q "ksu_handle_execveat" fs/exec.c; then
             if grep -q "^static int do_execveat_common(int fd, struct filename" fs/exec.c; then
               TGT="do_execveat_common"
-            elif grep -q "^static int __do_execve_file(int fd, struct filename" fs/exec.c; then
-              TGT="__do_execve_file"
             else
-              echo "::error::Cannot find execveat function in fs/exec.c"; exit 1
+              TGT="__do_execve_file"
             fi
-            echo "  [exec.c] target: ${TGT}"
             cp fs/exec.c fs/exec.c.bak
             awk -v tgt="$TGT" '
             BEGIN { in_includes=1; last_include_line=""; after_func_sig=0 }
             /^#include/ { if (in_includes) { print; last_include_line=NR; next } }
             { if (in_includes && last_include_line!="" && !/^#include/ && !/^[[:space:]]*$/) {
                 print ""
-                print "// KSU manual hook (full multi-hook injection)"
                 print "extern bool ksu_execveat_hook __read_mostly;"
                 print "extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);"
                 print "extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);"
@@ -615,188 +544,11 @@ jobs:
             }
             { print }
             ' fs/exec.c.bak > fs/exec.c
-            grep -q "ksu_handle_execveat" fs/exec.c || { mv fs/exec.c.bak fs/exec.c; echo "::error::exec.c injection failed"; exit 1; }
             rm -f fs/exec.c.bak
-            echo "  ✅ fs/exec.c patched"
           fi
-
-          # ===== HOOK 2: stat (fs/stat.c) - for vfs_statx callsite =====
-          if [ -f fs/stat.c ] && ! grep -q "ksu_handle_stat" fs/stat.c; then
-            echo "  [stat.c] injecting hook..."
-            cp fs/stat.c fs/stat.c.bak
-            # Find vfs_statx() function and inject hook at top
-            awk '
-            BEGIN { in_includes=1; last_include_line=""; injected_extern=0; injected_hook=0 }
-            /^#include/ { if (in_includes) { print; last_include_line=NR; next } }
-            { if (in_includes && last_include_line!="" && !/^#include/ && !/^[[:space:]]*$/) {
-                print ""
-                print "// KSU manual hook"
-                print "extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);"
-                print ""
-                in_includes=0
-                injected_extern=1
-            } }
-            # Match start of vfs_fstatat/vfs_statx function
-            /^int vfs_fstatat\(int dfd, const char __user \*filename/ ||
-            /^static int vfs_statx\(int dfd, const char __user \*filename/ ||
-            /^SYSCALL_DEFINE4\(newfstatat,/ {
-                print
-                in_target_func=1
-                next
-            }
-            in_target_func && /^\{$/ {
-                print
-                print "\tksu_handle_stat(&dfd, &filename, &flag);"
-                in_target_func=0
-                injected_hook=1
-                next
-            }
-            { print }
-            END {
-                if (!injected_extern) print "  WARN: stat.c extern not injected" > "/dev/stderr"
-                if (!injected_hook) print "  WARN: stat.c hook call not injected (function pattern not matched)" > "/dev/stderr"
-            }
-            ' fs/stat.c.bak > fs/stat.c
-            if grep -q "ksu_handle_stat" fs/stat.c; then
-              echo "  ✅ fs/stat.c patched"
-            else
-              echo "  ⚠️  fs/stat.c hook injection had warnings, restoring backup"
-              mv fs/stat.c.bak fs/stat.c
-            fi
-            rm -f fs/stat.c.bak
-          fi
-
-          # ===== HOOK 3: faccessat (fs/open.c) =====
-          if [ -f fs/open.c ] && ! grep -q "ksu_handle_faccessat" fs/open.c; then
-            echo "  [open.c] injecting faccessat hook..."
-            cp fs/open.c fs/open.c.bak
-            awk '
-            BEGIN { in_includes=1; last_include_line="" }
-            /^#include/ { if (in_includes) { print; last_include_line=NR; next } }
-            { if (in_includes && last_include_line!="" && !/^#include/ && !/^[[:space:]]*$/) {
-                print ""
-                print "// KSU manual hook"
-                print "extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);"
-                print ""
-                in_includes=0
-            } }
-            /^SYSCALL_DEFINE3\(faccessat,/ ||
-            /^long do_faccessat\(int dfd, const char __user \*filename/ {
-                print
-                in_target_func=1
-                next
-            }
-            in_target_func && /^\{$/ {
-                print
-                print "\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);"
-                in_target_func=0
-                next
-            }
-            { print }
-            ' fs/open.c.bak > fs/open.c
-            if grep -q "ksu_handle_faccessat" fs/open.c; then
-              echo "  ✅ fs/open.c patched"
-            else
-              echo "  ⚠️  fs/open.c skipped (pattern no match)"
-              mv fs/open.c.bak fs/open.c
-            fi
-            rm -f fs/open.c.bak
-          fi
-
-          # ===== HOOK 4: sys_reboot (kernel/reboot.c) - REQUIRED by KSUN-Next legacy Kbuild check =====
-          if [ -f kernel/reboot.c ] && ! grep -q "ksu_handle_sys_reboot" kernel/reboot.c; then
-            echo "  [reboot.c] injecting sys_reboot hook (KSUN-Next requirement)..."
-            cp kernel/reboot.c kernel/reboot.c.bak
-            awk '
-            BEGIN { in_includes=1; last_include_line="" }
-            /^#include/ { if (in_includes) { print; last_include_line=NR; next } }
-            { if (in_includes && last_include_line!="" && !/^#include/ && !/^[[:space:]]*$/) {
-                print ""
-                print "// KSU manual hook"
-                print "extern int ksu_handle_sys_reboot(int *magic1, int *magic2, unsigned int *cmd, void __user **arg);"
-                print ""
-                in_includes=0
-            } }
-            /^SYSCALL_DEFINE4\(reboot,/ {
-                print
-                in_target_func=1
-                next
-            }
-            in_target_func && /^\{$/ {
-                print
-                print "\tksu_handle_sys_reboot(&magic1, &magic2, &cmd, &arg);"
-                in_target_func=0
-                next
-            }
-            { print }
-            ' kernel/reboot.c.bak > kernel/reboot.c
-            if grep -q "ksu_handle_sys_reboot" kernel/reboot.c; then
-              echo "  ✅ kernel/reboot.c patched"
-            else
-              echo "  ⚠️  kernel/reboot.c hook injection failed (pattern no match)"
-              mv kernel/reboot.c.bak kernel/reboot.c
-            fi
-            rm -f kernel/reboot.c.bak
-          fi
-
-          # ===== KSU_NEXT BACKPORT: path_umount (KSUN-Next requires this for 4.4) =====
-          # Kbuild auto-patch fails on 4.4 because pattern `^static bool is_mnt_ns_file` not matched.
-          # We manually inject path_umount + can_umount via printf (avoid YAML heredoc issue).
-          if [ -f fs/namespace.c ] && ! grep -q "^int path_umount" fs/namespace.c; then
-            echo "  [namespace.c] injecting path_umount/can_umount backport..."
-            {
-              printf '\n'
-              printf '/* KSU_NEXT: backport for path_umount (required by KSUN-Next driver) */\n'
-              printf 'static int can_umount_ksu(const struct path *path, int flags)\n'
-              printf '{\n'
-              printf '\tstruct mount *mnt = real_mount(path->mnt);\n'
-              printf '\tif (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))\n'
-              printf '\t\treturn -EINVAL;\n'
-              printf '\tif (!may_mount())\n'
-              printf '\t\treturn -EPERM;\n'
-              printf '\tif (path->dentry != path->mnt->mnt_root)\n'
-              printf '\t\treturn -EINVAL;\n'
-              printf '\tif (!check_mnt(mnt))\n'
-              printf '\t\treturn -EINVAL;\n'
-              printf '\tif (mnt->mnt.mnt_flags & MNT_LOCKED)\n'
-              printf '\t\treturn -EINVAL;\n'
-              printf '\tif (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))\n'
-              printf '\t\treturn -EPERM;\n'
-              printf '\treturn 0;\n'
-              printf '}\n'
-              printf '\n'
-              printf 'int path_umount(struct path *path, int flags)\n'
-              printf '{\n'
-              printf '\tstruct mount *mnt = real_mount(path->mnt);\n'
-              printf '\tint ret;\n'
-              printf '\tret = can_umount_ksu(path, flags);\n'
-              printf '\tif (!ret)\n'
-              printf '\t\tret = do_umount(mnt, flags);\n'
-              printf '\tdput(path->dentry);\n'
-              printf '\tmntput_no_expire(mnt);\n'
-              printf '\treturn ret;\n'
-              printf '}\n'
-            } >> fs/namespace.c
-            # Add forward declaration to fs/internal.h
-            if [ -f fs/internal.h ] && ! grep -q "int path_umount" fs/internal.h; then
-              printf '\n/* KSU_NEXT: forward decl */\nint path_umount(struct path *path, int flags);\n' >> fs/internal.h
-              echo "  ✅ fs/internal.h forward decl added"
-            fi
-            echo "  ✅ fs/namespace.c path_umount backport injected"
-          fi
-
-          # ===== Verification =====
-          echo ""
-          echo "=== Verification ==="
-          for f in fs/exec.c fs/stat.c fs/open.c kernel/reboot.c; do
-            if [ -f "$f" ]; then
-              n=$(grep -c "ksu_handle_" "$f" || echo 0)
-              echo "  $f: $n ksu_handle_ refs"
-            fi
-          done
 
       - name: Clone SUSFS
-        if: ${{ inputs.enable_susfs == 'true' }}
+        if: ${{ inputs.enable_susfs == 'true' && inputs.pre_patched_kernel != 'true' }}
         run: |
           git clone --depth=1 -b "${{ inputs.susfs_branch }}" \
             https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
@@ -804,29 +556,21 @@ jobs:
           echo "SUSFS_VERSION=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
 
       - name: Apply SUSFS patches
-        if: ${{ inputs.enable_susfs == 'true' }}
+        if: ${{ inputs.enable_susfs == 'true' && inputs.pre_patched_kernel != 'true' }}
         run: |
           set -e
           cd kernel_source
-
-          # 1) Copy SUSFS kernel sources into kernel tree
           cp ../susfs4ksu/kernel_patches/fs/* fs/ 2>/dev/null || true
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/ 2>/dev/null || true
-
-          # 2) Apply kernel-side patch
           KPATCH=$(ls ../susfs4ksu/kernel_patches/50_add_susfs_in_kernel-*.patch 2>/dev/null | head -n1)
           if [ -n "$KPATCH" ]; then
-            echo "Applying kernel patch: $KPATCH"
             patch -p1 --forward --fuzz=3 < "$KPATCH" || \
-              echo "::warning::Kernel SUSFS patch had rejects. Continuing - check *.rej files."
+              echo "::warning::Kernel SUSFS patch had rejects."
           fi
-
-          # 3) Apply KSU-Next side patch
           if [ -d KernelSU-Next ]; then
             cd KernelSU-Next
             KSU_PATCH=$(ls ../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch 2>/dev/null || true)
             if [ -n "$KSU_PATCH" ]; then
-              echo "Applying KSU-Next SUSFS patch: $KSU_PATCH"
               patch -p1 --forward --fuzz=3 < "$KSU_PATCH" || \
                 echo "::warning::KSU-Next SUSFS patch had rejects."
             fi
@@ -836,31 +580,25 @@ jobs:
       - name: Inject defconfig flags
         working-directory: kernel_source
         run: |
-          # Strip existing localversion-* files (st74, san, halfelf, etc) to prevent
-          # them appending to our CONFIG_LOCALVERSION
           echo "=== Strip pre-existing localversion files ==="
-          ls -la localversion* 2>/dev/null || echo "  (none)"
           rm -f localversion-*
-          echo "  After cleanup:"
-          ls -la localversion* 2>/dev/null || echo "  (clean)"
-          echo ""
 
           {
             echo ""
             echo "# === KernelSU ==="
             echo "CONFIG_KSU=y"
-            echo "CONFIG_KSU_DEBUG=y"
+            echo "CONFIG_KSU_DEBUG=n"
             echo "CONFIG_OVERLAY_FS=y"
             echo "CONFIG_IKCONFIG=y"
             echo "CONFIG_IKCONFIG_PROC=y"
             echo ""
-            echo "# === Custom kernel branding ==="
+            echo "# === Stock-like kernel branding (stealth) ==="
             echo "CONFIG_LOCALVERSION=\"-perf\""
             echo "# CONFIG_LOCALVERSION_AUTO is not set"
           } >> "${DCFG_PATH}"
 
           if [ "${KSU_HOOK_MODE}" = "auto" ]; then
-            echo "rsuntk/KernelSU - no hook config needed (auto-detected at compile time)"
+            echo "rsuntk/KernelSU - no hook config needed"
           elif [ "${KSU_HOOK_MODE}" = "kprobes" ]; then
             {
               echo "CONFIG_KPROBES=y"
@@ -897,42 +635,42 @@ jobs:
               echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
               echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y"
               echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y"
-              # CONFIG_KSU_SUSFS_SUS_SU intentionally disabled (unstable on 4.4)
             } >> "${DCFG_PATH}"
           fi
 
       - name: Force KSU_VERSION via Kbuild override (fix version=0 bug)
-        if: ${{ contains(inputs.ksun_repo, 'KernelSU-Next') && inputs.ksun_branch != 'next' }}
+        if: ${{ contains(inputs.ksun_repo, 'KernelSU-Next') && inputs.ksun_branch != 'next' && inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
           set -e
-          # Setup script clone KSU but doesn't preserve .git context properly.
-          # Kbuild fallback: KSU_VERSION_FALLBACK := 1, but actual driver returns 0.
-          # We force it by appending ccflags directly to KernelSU-Next/Kbuild.
-          
           KBUILD_FILE="${KSU_DIR}/kernel/Kbuild"
           if [ ! -f "$KBUILD_FILE" ]; then
             echo "::warning::$KBUILD_FILE not found, trying alternative path"
             KBUILD_FILE="${KSU_DIR}/Kbuild"
           fi
-          
+
           if [ -f "$KBUILD_FILE" ]; then
-            # Read the actual git tag/commit count from KSU repo
             cd "${KSU_DIR}"
-            KSU_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v3.2.0-legacy")
-            KSU_COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "1000")
+            KSU_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v3.4.2")
+            KSU_COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "0")
             cd ..
 
-            # NOTE: Manager v3.2.0-spoofed bundles ksud version 33129.
-            # We MUST match this to make Shamiko (and other strict modules) accept.
-            # If kernel KSU_VERSION != ksud version, Shamiko aborts with
-            # "KernelSU version abnormal".
-            FORCED_VERSION=33294
-
-            echo "  Forcing KSU_VERSION=$FORCED_VERSION (tag=$KSU_TAG)"
+            # Legacy Kbuild formula: 30000 + commit_count + 289.
+            # Enforce floor for KernelSU-Next Manager v3.4.2 (versionCode 33355) so latest
+            # Manager accepts the driver ("Working") without downgrading newer commit counts.
+            if echo "$KSU_COMMIT_COUNT" | grep -Eq '^[0-9]+$' && [ "$KSU_COMMIT_COUNT" -gt 0 ]; then
+              FORCED_VERSION=$((30000 + KSU_COMMIT_COUNT + 289))
+            else
+              FORCED_VERSION=0
+            fi
+            MGR_MIN=33355
+            if [ "$FORCED_VERSION" -lt "$MGR_MIN" ]; then
+              echo "  Driver version $FORCED_VERSION < manager floor $MGR_MIN -> spoofing to $MGR_MIN"
+              FORCED_VERSION=$MGR_MIN
+            fi
+            echo "  KSU_VERSION=$FORCED_VERSION (tag=$KSU_TAG, commits=$KSU_COMMIT_COUNT, mgr_floor=$MGR_MIN)"
             echo "  Appending overrides to $KBUILD_FILE"
-            
-            # Append at the end of Kbuild to override fallback
+
             {
               echo ""
               echo "# === Workflow forced override (fix git context loss) ==="
@@ -941,19 +679,15 @@ jobs:
               echo "ccflags-y += -UKSU_VERSION_TAG"
               echo "ccflags-y += -DKSU_VERSION_TAG=\\\"$KSU_TAG\\\""
             } >> "$KBUILD_FILE"
-            
+
             echo "  ✅ KSU_VERSION forced to $FORCED_VERSION"
             echo "FORCED_KSU_VERSION=$FORCED_VERSION" >> $GITHUB_ENV
-            
-            # ===== ALSO patch supercall.c: ksuver_override default =====
-            # Driver has `uint32_t ksuver_override = 0;` global.
-            # Zygisk loaders read this var via supercall protocol.
-            # Force default value to FORCED_VERSION instead of 0.
+
             SUPERCALL_FILE="${KSU_DIR}/kernel/supercall/supercall.c"
             if [ -f "$SUPERCALL_FILE" ]; then
               if grep -q "uint32_t ksuver_override = 0;" "$SUPERCALL_FILE"; then
-                sed -i "s|uint32_t ksuver_override = 0;|uint32_t ksuver_override = $FORCED_VERSION;|" "$SUPERCALL_FILE"
-                echo "  ✅ ksuver_override default patched in supercall.c"
+                sed -i "s|uint32_t ksuver_override = 0;|uint32_t ksuver_override = ${FORCED_VERSION};|" "$SUPERCALL_FILE"
+                echo "  ✅ ksuver_override default patched in supercall.c (version=${FORCED_VERSION})"
                 grep "uint32_t ksuver_override" "$SUPERCALL_FILE"
               else
                 echo "  ⚠️  ksuver_override pattern not found in supercall.c"
@@ -964,62 +698,283 @@ jobs:
             fi
           fi
 
-      - name: Patch KSU for manager v3.4.0 compat
+      - name: Patch KSU UAPI version for Manager v3.4.2 compat
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
           set -e
-          echo "=== Patching KSU for manager v3.4.0 compat ==="
-          
-          # 1. Add KERNEL_SU_UAPI_VERSION=4 (matching latest manager v3.4.0)
-          SUPERCALL=$(find . -path "*/uapi/supercall.h" -name "supercall.h" -type f 2>/dev/null | head -1)
-          echo "  Found supercall.h at: $SUPERCALL"
-          if [ -f "$SUPERCALL" ] && ! grep -q "KERNEL_SU_UAPI_VERSION" "$SUPERCALL"; then
-            echo "static const __u32 KERNEL_SU_UAPI_VERSION = 4;" >> "$SUPERCALL"
-            echo "  Added KERNEL_SU_UAPI_VERSION=4"
+          echo "=== Verify/Patch UAPI version into KSU source ==="
+
+          KSU_KERNEL_DIR=""
+          for cand in "${KSU_DIR}/kernel" "drivers/kernelsu"; do
+            if [ -d "$cand" ]; then KSU_KERNEL_DIR="$cand"; break; fi
+          done
+          if [ -z "$KSU_KERNEL_DIR" ]; then
+            echo "  ⚠️  KSU kernel dir not found — skipping"
+            exit 0
           fi
 
-          # 2. Add uapi_version field AFTER features (correct struct offset)
-          if [ -f "$SUPERCALL" ] && grep -q "struct ksu_get_info_cmd" "$SUPERCALL" && ! grep -q "uapi_version" "$SUPERCALL"; then
-            sed -i '/__u32 features;/a\    __u32 uapi_version; /* Output: KERNEL_SU_UAPI_VERSION */' "$SUPERCALL"
-            echo "  Added uapi_version field after features"
+          export UAPI_HEADER=""
+          for h in "${KSU_DIR}/uapi/supercall.h" "uapi/supercall.h" "${KSU_KERNEL_DIR}/include/uapi/supercall.h"; do
+            if [ -f "$h" ]; then UAPI_HEADER="$h"; break; fi
+          done
+
+          export DISPATCH=""
+          for d in "${KSU_KERNEL_DIR}/supercall/dispatch.c" "${KSU_KERNEL_DIR}/dispatch.c"; do
+            if [ -f "$d" ]; then DISPATCH="$d"; break; fi
+          done
+
+          # Modern KernelSU-Next legacy branch already ships UAPI v6, uapi_version field,
+          # _IOR KSU_IOCTL_GET_INFO, and KSU_IOCTL_GET_INFO_LEGACY. Never downgrade it.
+          if [ -n "$UAPI_HEADER" ] && grep -q "KERNEL_SU_UAPI_VERSION" "$UAPI_HEADER" && grep -q "KSU_IOCTL_GET_INFO_LEGACY" "$UAPI_HEADER"; then
+            echo "  ✅ Native UAPI already present in $UAPI_HEADER:"
+            grep -E "KERNEL_SU_UAPI_VERSION|KSU_IOCTL_GET_INFO" "$UAPI_HEADER" | head -6
+            if [ -n "$DISPATCH" ]; then
+              echo "  ✅ dispatch.c GET_INFO handlers:"
+              grep -n "KSU_IOCTL_GET_INFO" "$DISPATCH" | head -6
+            fi
+            exit 0
           fi
 
-          # 3. Initialize uapi_version in dispatch.c do_get_info
-          DISPATCH=$(find . -name "dispatch.c" -path "*/supercall/*" -type f 2>/dev/null | head -1)
-          echo "  Found dispatch.c at: $DISPATCH"
-          if [ -f "$DISPATCH" ] && ! grep -q "uapi_version" "$DISPATCH"; then
-            sed -i 's/\.version = KERNEL_SU_VERSION, \.flags = 0};/.version = KERNEL_SU_VERSION, .flags = 0, .uapi_version = KERNEL_SU_UAPI_VERSION};/' "$DISPATCH"
-            echo "  Set uapi_version=4 in dispatch.c"
-          fi
+          python3 << 'PYEOF'
+          import sys, re, os
 
-          # 4. Verify
-          echo "=== Patched struct ==="
-          grep -A6 "struct ksu_get_info_cmd" "$SUPERCALL" | head -8
-          echo "=== Patched initializer ==="
-          grep "ksu_get_info_cmd cmd" "$DISPATCH"
+          uapi = os.environ.get('UAPI_HEADER', '')
+          dispatch = os.environ.get('DISPATCH', '')
 
-          # 5. Patch dispatch.c: remap new IOCTL for manager v3.4.0 compat
-          if [ -f "$DISPATCH" ] && ! grep -q "remap new-style" "$DISPATCH"; then
-            echo "aW1wb3J0IHN5cwpmID0gc3lzLmFyZ3ZbMV0Kd2l0aCBvcGVuKGYpIGFzIGZoOgogICAgc3JjID0gZmgucmVhZCgpCnRhcmdldCA9ICJsb25nIGtzdV9zdXBlcmNhbGxfaGFuZGxlX2lvY3RsKHVuc2lnbmVkIGludCBjbWQsIHZvaWQgX191c2VyICphcmdwKVxue1xuXHRpbnQgaTsiCmluamVjdCA9ICJcblxuXHQvKiByZW1hcCBuZXctc3R5bGUgR0VUX0lORk8gaW9jdGwgKHdpdGggc3RydWN0IHNpemUpIHRvIGxlZ2FjeSBoYW5kbGVyICovXG5cdGlmIChfSU9DX1RZUEUoY21kKSA9PSAnSycgJiYgX0lPQ19OUihjbWQpID09IDIgJiYgKF9JT0NfRElSKGNtZCkgJiBfSU9DX1JFQUQpKVxuXHRcdHJldHVybiBkb19nZXRfaW5mbyhhcmdwKTsiCmlmIHRhcmdldCBpbiBzcmM6CiAgICBzcmMgPSBzcmMucmVwbGFjZSh0YXJnZXQsIHRhcmdldCArIGluamVjdCkKICAgIHdpdGggb3BlbihmLCAidyIpIGFzIGZoOgogICAgICAgIGZoLndyaXRlKHNyYykKICAgIHByaW50KCIgIEluamVjdGVkIElPQ1RMIHJlbWFwIGludG8ga3N1X3N1cGVyY2FsbF9oYW5kbGVfaW9jdGwiKQplbHNlOgogICAgcHJpbnQoIiAgV0FSTklORzogaGFuZGxlciBwYXR0ZXJuIG5vdCBmb3VuZCBpbiAiICsgZikK" | base64 -d | python3 - "$DISPATCH"
-          fi
+          if uapi and os.path.isfile(uapi):
+              with open(uapi, 'r') as f:
+                  content = f.read()
+              modified = False
+              if 'KERNEL_SU_UAPI_VERSION' not in content:
+                  content = content.replace(
+                      '#define __KSU_UAPI_SUPERCALL_H',
+                      '#define __KSU_UAPI_SUPERCALL_H\n\nstatic const __u32 KERNEL_SU_UAPI_VERSION = 6;',
+                  )
+                  modified = True
+              if 'uapi_version' not in content:
+                  content = content.replace(
+                      '__u32 features; /* Output: max feature ID supported */',
+                      '__u32 features; /* Output: max feature ID supported */\n    __u32 uapi_version; /* Output: KERNEL_SU_UAPI_VERSION */',
+                  )
+                  modified = True
+              old_get_info = "_IOC(_IOC_READ, 'K', 2, 0)"
+              new_get_info = "_IOR('K', 2, struct ksu_get_info_cmd)"
+              if old_get_info in content and new_get_info not in content:
+                  content = content.replace(
+                      "static const __u32 KSU_IOCTL_GET_INFO = " + old_get_info + ";",
+                      "static const __u32 KSU_IOCTL_GET_INFO = " + new_get_info + ";\n"
+                      "static const __u32 KSU_IOCTL_GET_INFO_LEGACY = " + old_get_info + ";",
+                  )
+                  modified = True
+              if modified:
+                  with open(uapi, 'w') as f:
+                      f.write(content)
 
-          echo "  === Verify remap ==="
-          grep -A10 "ksu_supercall_handle_ioctl" "$DISPATCH" | head -14
+          if dispatch and os.path.isfile(dispatch):
+              with open(dispatch, 'r') as f:
+                  content = f.read()
+              modified = False
+              if 'uapi_version' not in content:
+                  content = content.replace(
+                      'cmd.features = KSU_FEATURE_MAX;',
+                      'cmd.features = KSU_FEATURE_MAX;\n\tcmd.uapi_version = KERNEL_SU_UAPI_VERSION;',
+                  )
+                  modified = True
+              if 'KSU_IOCTL_GET_INFO_LEGACY' not in content:
+                  pattern = r'(\.cmd\s*=\s*KSU_IOCTL_GET_INFO\b.*?\.perm_check\s*=\s*always_allow\s*\n\s*\},)'
+                  repl = (r'\1\n    {\n        .cmd = KSU_IOCTL_GET_INFO_LEGACY,\n'
+                          r'        .name = "GET_INFO_LEGACY",\n'
+                          r'        .handler = do_get_info,\n'
+                          r'        .perm_check = always_allow\n    },')
+                  new_content = re.sub(pattern, repl, content, count=1, flags=re.DOTALL)
+                  if new_content != content:
+                      content = new_content
+                      modified = True
+              if modified:
+                  with open(dispatch, 'w') as f:
+                      f.write(content)
+          PYEOF
+          echo "  === UAPI check/patch complete ==="
 
-          echo "  Manager compat patches done"
-
-
-      - name: Inject sepolicy rules for NetworkStack and Zygisk
-        if: env.SKIP_BUILD != 'true'
+      - name: Fix KSU-Next SELinux compat for kernel 4.4
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
-          echo "=== Injecting sepolicy rules ==="
-          echo "CmltcG9ydCBzeXMsIG9zCgojIEZpbmQgcnVsZXMuYwprc3VfZGlyID0gb3MuZW52aXJvbi5nZXQoIktTVV9ESVIiLCAiIikKcnVsZXNfYyA9ICIiCmZvciBjYW5kIGluIFtmIntrc3VfZGlyfS9rZXJuZWwvc2VsaW51eC9ydWxlcy5jIiwgImRyaXZlcnMva2VybmVsc3Uvc2VsaW51eC9ydWxlcy5jIl06CiAgICBpZiBvcy5wYXRoLmlzZmlsZShjYW5kKToKICAgICAgICBydWxlc19jID0gY2FuZAogICAgICAgIGJyZWFrCgppZiBub3QgcnVsZXNfYzoKICAgIHByaW50KCJydWxlcy5jIG5vdCBmb3VuZCAtIHNraXAiKQogICAgc3lzLmV4aXQoMCkKCnByaW50KGYiICBQYXRjaGluZzoge3J1bGVzX2N9IikKd2l0aCBvcGVuKHJ1bGVzX2MsICJyIikgYXMgZjoKICAgIGMgPSBmLnJlYWQoKQoKaWYgIm5ldHdvcmtfc3RhY2siIGluIGM6CiAgICBwcmludCgiICBBbHJlYWR5IHBhdGNoZWQiKQogICAgc3lzLmV4aXQoMCkKCm1hcmtlciA9ICdrc3VfYWxsb3coZGIsICJzeXN0ZW1fc2VydmVyIiwgS0VSTkVMX1NVX0RPTUFJTiwgInByb2Nlc3MiLCAic2lna2lsbCIpOycKaWYgbWFya2VyIG5vdCBpbiBjOgogICAgcHJpbnQoIiAgRVJST1I6IG1hcmtlciBub3QgZm91bmQgaW4gcnVsZXMuYyIpCiAgICBzeXMuZXhpdCgxKQoKcnVsZXNfYmxvY2sgPSBtYXJrZXIgKyAiXG4iCnJ1bGVzX2Jsb2NrICs9ICJcbiIKcnVsZXNfYmxvY2sgKz0gJyAgICAvLyA9PT09PT09PSBOZXR3b3JrU3RhY2sgKyBXaUZpICsgWnlnaXNrIHNlcG9saWN5IChrZXJuZWwgNC40IGNvbXBhdCkgPT09PT09PT1cbicKcnVsZXNfYmxvY2sgKz0gJyAgICAvLyBGaXggTmV0d29ya1N0YWNrIFNJR0FCUlQ6IHNlbGludXhfYW5kcm9pZF9zZXRjb250ZXh0IG5lZWRzIHRoZXNlIHR5cGVzXG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X3R5cGUoZGIsICJuZXR3b3JrX3N0YWNrIiwgImRvbWFpbiIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV90eXBlYXR0cmlidXRlKGRiLCAibmV0d29ya19zdGFjayIsICJkb21haW4iKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsICJuZXR3b3JrX3N0YWNrIiwgIm5ldHdvcmtfc3RhY2siLCAicHJvY2VzcyIsIEFMTCk7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAibmV0d29ya19zdGFjayIsICJzeXN0ZW1fc2VydmVyIiwgImJpbmRlciIsIEFMTCk7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAibmV0d29ya19zdGFjayIsICJyYWRpb19kYXRhX2ZpbGUiLCAiZmlsZSIsIEFMTCk7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAibmV0d29ya19zdGFjayIsICJyYWRpb19kYXRhX2ZpbGUiLCAiZGlyIiwgQUxMKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICAvLyBXaUZpIEhBTCB2ZW5kb3IgcHJvcGVydHkgYWNjZXNzXG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAiaGFsX3dpZmlfZGVmYXVsdCIsICJ2ZW5kb3JfZGVmYXVsdF9wcm9wIiwgInByb3BlcnR5X3NlcnZpY2UiLCAic2V0Iik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAiaGFsX3dpZmlfZGVmYXVsdCIsICJ2ZW5kb3JfZGVmYXVsdF9wcm9wIiwgImZpbGUiLCAicmVhZCIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgImhhbF93aWZpX2RlZmF1bHQiLCAidmVuZG9yX2RlZmF1bHRfcHJvcCIsICJmaWxlIiwgIm9wZW4iKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsICJoYWxfd2lmaV9kZWZhdWx0IiwgInZlbmRvcl9kZWZhdWx0X3Byb3AiLCAiZmlsZSIsICJnZXRhdHRyIik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAiaGFsX2NhbWVyYV9kZWZhdWx0IiwgInZlbmRvcl9kZWZhdWx0X3Byb3AiLCAicHJvcGVydHlfc2VydmljZSIsICJzZXQiKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsICJ2ZW5kb3JfaW5pdCIsICJyYWRpb19wcm9wIiwgInByb3BlcnR5X3NlcnZpY2UiLCAic2V0Iik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAidmVuZG9yX2luaXQiLCAiZGVmYXVsdF9wcm9wIiwgInByb3BlcnR5X3NlcnZpY2UiLCAic2V0Iik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAidmVuZG9yX2luaXQiLCAiZGVmYXVsdF9wcm9wIiwgImZpbGUiLCAicmVhZCIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgInZlbmRvcl9pbml0IiwgInRoZXJtYWxfcHJvcCIsICJmaWxlIiwgInJlYWQiKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICAvLyBaeWdpc2sgZmlsZSB0eXBlXG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X3R5cGUoZGIsICJtYWdpc2tfZmlsZSIsICJmaWxlX3R5cGUiKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfdHlwZWF0dHJpYnV0ZShkYiwgIm1hZ2lza19maWxlIiwgIm1sc3RydXN0ZWRvYmplY3QiKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsIEFMTCwgIm1hZ2lza19maWxlIiwgImZpbGUiLCBBTEwpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgQUxMLCAibWFnaXNrX2ZpbGUiLCAiZGlyIiwgQUxMKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsIEFMTCwgIm1hZ2lza19maWxlIiwgImZpZm9fZmlsZSIsIEFMTCk7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCBBTEwsICJtYWdpc2tfZmlsZSIsICJjaHJfZmlsZSIsIEFMTCk7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCBBTEwsICJtYWdpc2tfZmlsZSIsICJsbmtfZmlsZSIsIEFMTCk7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCBBTEwsICJtYWdpc2tfZmlsZSIsICJzb2NrX2ZpbGUiLCBBTEwpO1xuJwpydWxlc19ibG9jayArPSAnICAgIC8vIFp5Z290ZSBmb3IgWnlnaXNrXG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAic3lzdGVtX3NlcnZlciIsICJzeXN0ZW1fc2VydmVyIiwgInByb2Nlc3MiLCAiZXhlY21lbSIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgInp5Z290ZSIsICJ6eWdvdGUiLCAicHJvY2VzcyIsICJleGVjbWVtIik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAienlnb3RlIiwgImFkYl9kYXRhX2ZpbGUiLCAiZGlyIiwgInNlYXJjaCIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgInp5Z290ZSIsICJmc190eXBlIiwgImZpbGVzeXN0ZW0iLCAidW5tb3VudCIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgInp5Z290ZSIsICJ1bmxhYmVsZWQiLCAiZmlsZSIsICJvcGVuIik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAienlnb3RlIiwgInVubGFiZWxlZCIsICJmaWxlIiwgInJlYWQiKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsICJ6eWdvdGUiLCAidW5sYWJlbGVkIiwgImZpbGUiLCAiZ2V0YXR0ciIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgInp5Z290ZSIsICJ6eWdvdGUiLCAiY2FwYWJpbGl0eSIsICJzeXNfY2hyb290Iik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAienlnb3RlIiwgIm5zZnMiLCAiZmlsZSIsICJvcGVuIik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAienlnb3RlIiwgIm5zZnMiLCAiZmlsZSIsICJyZWFkIik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAgLy8ga3N1ZCBkYWVtb25cbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsICJpbml0IiwgImFkYl9kYXRhX2ZpbGUiLCAiZmlsZSIsICJleGVjdXRlIik7XG4nCnJ1bGVzX2Jsb2NrICs9ICcgICAga3N1X2FsbG93KGRiLCAiaW5pdCIsICJhZGJfZGF0YV9maWxlIiwgImZpbGUiLCAiZXhlY3V0ZV9ub190cmFucyIpO1xuJwpydWxlc19ibG9jayArPSAnICAgIGtzdV9hbGxvdyhkYiwgImluaXQiLCAidG1wZnMiLCAiZGlyIiwgQUxMKTtcbicKcnVsZXNfYmxvY2sgKz0gJyAgICBrc3VfYWxsb3coZGIsICJpbml0IiwgInRtcGZzIiwgImZpbGUiLCBBTEwpO1xuJwpydWxlc19ibG9jayArPSAnICAgIC8vID09PT09PT09IEVuZCBzZXBvbGljeSA9PT09PT09PScKCmMgPSBjLnJlcGxhY2UobWFya2VyLCBydWxlc19ibG9jaykKd2l0aCBvcGVuKHJ1bGVzX2MsICJ3IikgYXMgZjoKICAgIGYud3JpdGUoYykKcHJpbnQoIiAgSW5qZWN0ZWQgc2Vwb2xpY3kgcnVsZXMgT0siKQo=" | base64 -d | python3
-          echo "Done"
+          set -e
+          echo "=== Fix selinux_state references for kernel 4.4 ==="
+          KV_MAJOR=$(echo "${KERNEL_VERSION}" | cut -d. -f1)
+          KV_MINOR=$(echo "${KERNEL_VERSION}" | cut -d. -f2)
 
+          if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 19 ]); then
+            KSU_SELINUX=""
+            for cand in "${KSU_DIR}/kernel/selinux/selinux.c" "drivers/kernelsu/selinux/selinux.c"; do
+              if [ -f "$cand" ]; then KSU_SELINUX="$cand"; break; fi
+            done
+
+            if [ -n "$KSU_SELINUX" ]; then
+              echo "  Patching: $KSU_SELINUX"
+              if grep -q 'selinux_kernel_status_page(&selinux_state)' "$KSU_SELINUX"; then
+                sed -i 's/selinux_kernel_status_page(&selinux_state)/selinux_kernel_status_page()/g' "$KSU_SELINUX"
+                echo "  ✅ Fixed selinux_kernel_status_page"
+              fi
+              if grep -q 'selinux_is_initialized(&selinux_state)' "$KSU_SELINUX"; then
+                sed -i 's/selinux_is_initialized(&selinux_state)/selinux_initialized/g' "$KSU_SELINUX"
+                echo "  ✅ Fixed selinux_is_initialized -> selinux_initialized"
+              fi
+              if grep -q '&selinux_state' "$KSU_SELINUX"; then
+                sed -i '1i\/* KSU 4.4 compat: selinux_state does not exist */\n#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)\nstruct { int initialized; } selinux_state = { .initialized = 1 };\n#endif' "$KSU_SELINUX"
+                echo "  ✅ Injected dummy selinux_state struct for 4.4 compat"
+              fi
+            fi
+          fi
+
+      - name: Stub KSU-Next selinux_hide for kernel < 4.19
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
+        working-directory: kernel_source
+        run: |
+          set -e
+          KV_MAJOR=$(echo "${KERNEL_VERSION}" | cut -d. -f1)
+          KV_MINOR=$(echo "${KERNEL_VERSION}" | cut -d. -f2)
+          if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 19 ]); then
+            SH=""
+            for cand in "${KSU_DIR}/kernel/feature/selinux_hide.c" "drivers/kernelsu/feature/selinux_hide.c"; do
+              if [ -f "$cand" ]; then SH="$cand"; break; fi
+            done
+            if [ -n "$SH" ]; then
+              cat > "$SH" << 'STUB_EOF'
+          /* KSU-Next selinux_hide: stubbed for kernel < 4.19 (C9 builder). */
+          #include <linux/init.h>
+          void __init ksu_selinux_hide_init(void) {}
+          void __exit ksu_selinux_hide_exit(void) {}
+          void ksu_selinux_hide_handle_second_stage(void) {}
+          void ksu_selinux_hide_handle_post_fs_data(void) {}
+          STUB_EOF
+              sed -i 's/^          //' "$SH"
+              echo "✅ Stubbed selinux_hide.c at $SH"
+            fi
+          fi
+
+      - name: Inject NetworkStack, WiFi & Zygisk sepolicy rules into kernel boot rules
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
+        working-directory: kernel_source
+        run: |
+          set -e
+          echo "=== Inject NetworkStack/WiFi/Zygisk sepolicy rules into apply_kernelsu_rules_fn ==="
+          RULES_C=""
+          for cand in "${KSU_DIR}/kernel/selinux/rules.c" "drivers/kernelsu/selinux/rules.c"; do
+            if [ -f "$cand" ]; then RULES_C="$cand"; break; fi
+          done
+          if [ -z "$RULES_C" ]; then
+            echo "  ⚠️  rules.c not found — skipping"
+            exit 0
+          fi
+
+          export RULES_C
+          python3 << 'PYEOF'
+          import os, re
+
+          rules_c = os.environ["RULES_C"]
+          with open(rules_c, "r") as f:
+              content = f.read()
+
+          if "network_stack" in content and "magisk_file" in content:
+              print("  ℹ️  Sepolicy rules already present in rules.c")
+          else:
+              inject_body = '''
+              // ======== NetworkStack + WiFi + Zygisk sepolicy (kernel 4.4 compat) ========
+              // Fix NetworkStack SIGABRT: selinux_android_setcontext needs these types
+              ksu_type(db, "network_stack", "domain");
+              ksu_typeattribute(db, "network_stack", "domain");
+              ksu_allow(db, "network_stack", "network_stack", "process", ALL);
+              ksu_allow(db, "network_stack", "system_server", "binder", ALL);
+              ksu_allow(db, "network_stack", "radio_data_file", "file", ALL);
+              ksu_allow(db, "network_stack", "radio_data_file", "dir", ALL);
+
+              // WiFi / Camera HAL vendor property access
+              ksu_allow(db, "hal_wifi_default", "vendor_default_prop", "property_service", "set");
+              ksu_allow(db, "hal_wifi_default", "vendor_default_prop", "file", "read");
+              ksu_allow(db, "hal_wifi_default", "vendor_default_prop", "file", "open");
+              ksu_allow(db, "hal_wifi_default", "vendor_default_prop", "file", "getattr");
+              ksu_allow(db, "hal_camera_default", "vendor_default_prop", "property_service", "set");
+              ksu_allow(db, "vendor_init", "radio_prop", "property_service", "set");
+              ksu_allow(db, "vendor_init", "default_prop", "property_service", "set");
+              ksu_allow(db, "vendor_init", "default_prop", "file", "read");
+              ksu_allow(db, "vendor_init", "thermal_prop", "file", "read");
+
+              // Zygisk file type
+              ksu_type(db, "magisk_file", "file_type");
+              ksu_typeattribute(db, "magisk_file", "mlstrustedobject");
+              ksu_allow(db, ALL, "magisk_file", "file", ALL);
+              ksu_allow(db, ALL, "magisk_file", "dir", ALL);
+              ksu_allow(db, ALL, "magisk_file", "fifo_file", ALL);
+              ksu_allow(db, ALL, "magisk_file", "chr_file", ALL);
+              ksu_allow(db, ALL, "magisk_file", "lnk_file", ALL);
+              ksu_allow(db, ALL, "magisk_file", "sock_file", ALL);
+
+              // Zygote permissions for Zygisk injection
+              ksu_allow(db, "system_server", "system_server", "process", "execmem");
+              ksu_allow(db, "zygote", "zygote", "process", "execmem");
+              ksu_allow(db, "zygote", "adb_data_file", "dir", "search");
+              ksu_allow(db, "zygote", "mnt_vendor_file", "dir", "search");
+              ksu_allow(db, "zygote", "system_file", "dir", "mounton");
+              ksu_allow(db, "zygote", "labeledfs", "filesystem", "mount");
+              ksu_allow(db, "zygote", "fs_type", "filesystem", "unmount");
+              ksu_allow(db, "zygote", "unlabeled", "file", "open");
+              ksu_allow(db, "zygote", "unlabeled", "file", "read");
+              ksu_allow(db, "zygote", "unlabeled", "file", "getattr");
+              ksu_allow(db, "zygote", "zygote", "capability", "sys_chroot");
+              ksu_allow(db, "zygote", "nsfs", "file", "open");
+              ksu_allow(db, "zygote", "nsfs", "file", "read");
+              ksu_allow(db, "zygote", "zygote", "process", "ptrace");
+              ksu_allow(db, "zygote", "devpts", "chr_file", ALL);
+              ksu_allow(db, "zygote", "tmpfs", "file", ALL);
+              ksu_allow(db, "zygote", "tmpfs", "dir", ALL);
+              ksu_allow(db, "zygote", "app_data_file", "file", ALL);
+              ksu_allow(db, "zygote", "app_data_file", "dir", ALL);
+              ksu_allow(db, "zygote", "apk_data_file", "file", ALL);
+              ksu_allow(db, "zygote", "apk_data_file", "dir", ALL);
+
+              // ksud daemon
+              ksu_allow(db, "init", "adb_data_file", "file", "execute");
+              ksu_allow(db, "init", "adb_data_file", "file", "execute_no_trans");
+              ksu_allow(db, "init", "tmpfs", "dir", ALL);
+              ksu_allow(db, "init", "tmpfs", "file", ALL);
+              // ======== End sepolicy ========'''
+
+              marker = '    ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");'
+              if marker in content:
+                  content = content.replace(marker, marker + "\n" + inject_body, 1)
+                  with open(rules_c, "w") as f:
+                      f.write(content)
+                  print("  ✅ Injected NetworkStack/WiFi/Zygisk sepolicy rules into rules.c")
+              else:
+                  pattern = r'(static int apply_kernelsu_rules_fn\(void \*ptr\).*?)(    return 0;\n\})'
+                  new_content = re.sub(pattern, r'\1' + inject_body + "\n\n" + r'\2', content, count=1, flags=re.DOTALL)
+                  if new_content != content:
+                      with open(rules_c, "w") as f:
+                          f.write(new_content)
+                      print("  ✅ Injected sepolicy rules via regex fallback")
+                  else:
+                      print("  ⚠️  Could not find insertion point in rules.c")
+          PYEOF
+
+      - name: Patch ksud path for FBE device compat (optional)
+        if: ${{ inputs.include_fbe_ksud == 'true' && inputs.pre_patched_kernel != 'true' }}
+        working-directory: kernel_source
+        run: |
+          set -e
+          echo "=== Patch ksud path: /data/adb/ksud → /system/bin/ksud ==="
+          PATCHED=0
+          for f in $(grep -rl '/data/adb/ksud' ${KSU_DIR}/ 2>/dev/null || true); do
+            echo "  Patching: $f"
+            sed -i 's|/data/adb/ksud|/system/bin/ksud|g' "$f"
+            PATCHED=$((PATCHED + 1))
+          done
+          echo "  ✅ Patched $PATCHED file(s)"
 
       - name: Fix KSU-Next header compat for kernel 4.4
-        if: env.SKIP_BUILD != 'true'
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
           set -e
@@ -1031,20 +986,15 @@ jobs:
           for cand in "${KSU_DIR}/kernel" "drivers/kernelsu"; do
             if [ -d "$cand" ]; then KSU_KERNEL_DIR="$cand"; break; fi
           done
-
           if [ -z "$KSU_KERNEL_DIR" ]; then
             echo "  ⚠️  KSU kernel dir not found — skipping"
             exit 0
           fi
 
-          echo "  KSU dir: $KSU_KERNEL_DIR"
-          echo "  Kernel: ${KERNEL_VERSION} (major=${KV_MAJOR}, minor=${KV_MINOR})"
           FIXES=0
 
           # === Fix 1: compiler_types.h (introduced 4.14) ===
           if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 14 ]); then
-            echo ""
-            echo "  --- Fix 1: compiler_types.h → compiler.h ---"
             while IFS= read -r f; do
               sed -i 's|#include <linux/compiler_types.h>|#include <linux/compiler.h>|g' "$f"
               echo "    ✅ $f"
@@ -1054,27 +1004,15 @@ jobs:
 
           # === Fix 2: __poll_t and EPOLL* (introduced 4.16) ===
           if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 16 ]); then
-            echo ""
-            echo "  --- Fix 2: __poll_t / EPOLL* compat (kernel < 4.16) ---"
-
-            # Create a compat header that maps new poll types to old ones
             COMPAT_HEADER="$KSU_KERNEL_DIR/ksu_compat_poll.h"
             cat > "$COMPAT_HEADER" << 'COMPAT_EOF'
           #ifndef _KSU_COMPAT_POLL_H
           #define _KSU_COMPAT_POLL_H
-
           #include <linux/version.h>
-
           #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
-          /*
-           * Kernel 4.16 introduced __poll_t and EPOLL* constants.
-           * For older kernels, map them back to the POLL* equivalents.
-           */
           #include <linux/poll.h>
           #include <asm/poll.h>
-
           typedef unsigned int __poll_t;
-
           #ifndef EPOLLIN
           #define EPOLLIN      POLLIN
           #endif
@@ -1099,36 +1037,25 @@ jobs:
           #ifndef EPOLLWRBAND
           #define EPOLLWRBAND  POLLWRBAND
           #endif
-
-          #endif /* LINUX_VERSION_CODE < 4.16.0 */
-          #endif /* _KSU_COMPAT_POLL_H */
+          #endif
+          #endif
           COMPAT_EOF
-            # Fix indentation in generated file
             sed -i 's/^          //' "$COMPAT_HEADER"
-            echo "    ✅ Created $COMPAT_HEADER"
 
-            # Find all .c and .h files that use __poll_t or EPOLL*
             while IFS= read -r f; do
-              # Skip the compat header itself
               [ "$f" = "$COMPAT_HEADER" ] && continue
-              # Add include at top of file (after existing includes)
               if ! grep -q 'ksu_compat_poll.h' "$f"; then
                 sed -i '1i\#include "ksu_compat_poll.h"' "$f"
-                echo "    ✅ Injected compat include: $f"
                 FIXES=$((FIXES + 1))
               fi
             done < <(grep -rlE '__poll_t|EPOLLIN|EPOLLOUT|EPOLLHUP|EPOLLERR|EPOLLRDNORM|EPOLLWRNORM' "$KSU_KERNEL_DIR" 2>/dev/null || true)
           fi
 
-          # === Fix 3: struct wait_queue_head → wait_queue_head_t (older naming) ===
+          # === Fix 3: struct wait_queue_head -> wait_queue_head_t ===
           if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 13 ]); then
-            echo ""
-            echo "  --- Fix 3: wait_queue_head struct compat ---"
             while IFS= read -r f; do
-              # Only fix if struct wait_queue_head is used WITHOUT _t suffix
               if grep -qP 'struct wait_queue_head[^_]' "$f"; then
                 sed -i 's/struct wait_queue_head\b/wait_queue_head_t/g' "$f"
-                echo "    ✅ Fixed wait_queue_head: $f"
                 FIXES=$((FIXES + 1))
               fi
             done < <(grep -rlP 'struct wait_queue_head[^_]' "$KSU_KERNEL_DIR" 2>/dev/null || true)
@@ -1136,14 +1063,7 @@ jobs:
 
           # === Fix 4: split sched headers (kernel 4.11 split linux/sched.h) ===
           if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 11 ]); then
-            echo ""
-            echo "  --- Fix 4: sched header split compat (kernel < 4.11) ---"
-
-            # These headers were split out from linux/sched.h in 4.11:
-            # linux/sched/signal.h, linux/sched/mm.h, linux/sched/task.h,
-            # linux/sched/clock.h, linux/sched/types.h, etc.
             SCHED_HEADERS="linux/sched/signal.h linux/sched/mm.h linux/sched/task.h linux/sched/clock.h linux/sched/types.h linux/sched/task_stack.h linux/sched/cputime.h linux/sched/user.h linux/sched/topology.h linux/sched/stat.h linux/sched/nohz.h linux/sched/loadavg.h linux/sched/debug.h linux/sched/coredump.h linux/sched/autogroup.h linux/sched/isolation.h linux/sched/prio.h linux/sched/wake_q.h"
-
             for hdr in $SCHED_HEADERS; do
               while IFS= read -r f; do
                 sed -i "s|#include <${hdr}>|#include <linux/sched.h>|g" "$f"
@@ -1153,14 +1073,8 @@ jobs:
             done
           fi
 
-          # === Fix 5: force-include compat header for KSU driver (root-cause fix) ===
-          # KSU-Next legacy driver uses kernel macros/functions newer than 4.4
-          # (in_compat_syscall 4.6, ALIGN_DOWN 4.16, etc). Instead of whack-a-mole,
-          # force-include ONE compat header into every KSU compilation unit via
-          # subdir-ccflags-y -include (covers all subdirs: sulog/, feature/, etc).
+          # === Fix 5: force-include ksu_compat44.h into KSU driver ===
           if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 16 ]); then
-            echo ""
-            echo "  --- Fix 5: force-include ksu_compat44.h into KSU driver ---"
             COMPAT44="$KSU_KERNEL_DIR/ksu_compat44.h"
             cat > "$COMPAT44" << 'C44_EOF'
           #ifndef _KSU_COMPAT44_H
@@ -1168,12 +1082,10 @@ jobs:
           #include <linux/version.h>
           #include <linux/kernel.h>
 
-          /* ALIGN_DOWN: introduced 4.16 */
           #ifndef ALIGN_DOWN
           #define ALIGN_DOWN(x, a) __ALIGN_KERNEL((x) - ((a) - 1), (a))
           #endif
 
-          /* in_compat_syscall(): introduced 4.6 (arm64 android has CONFIG_COMPAT=y) */
           #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
           #include <linux/compat.h>
           #ifndef in_compat_syscall
@@ -1181,7 +1093,6 @@ jobs:
           #endif
           #endif
 
-          /* array_size / struct_size: introduced 4.16 (linux/overflow.h absent on 4.4) */
           #ifndef array_size
           #define array_size(a, b) ((a) * (b))
           #endif
@@ -1190,43 +1101,15 @@ jobs:
               (sizeof(*(p)) + (n) * sizeof(*(p)->member))
           #endif
 
-          /* full_name_hash: 2-arg on 4.4, 3-arg on 4.9+ (salt added) */
-          #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
-          #include <linux/dcache.h>
-          #define full_name_hash(salt, name, len) full_name_hash(name, len)
-          #define hashlen_hash(x) ((unsigned int)(x))
-          #define hashlen_len(x)  ((unsigned int)((x) >> 32))
-          #endif
-
-          /* __nocfi: CFI attribute, not available on older kernels/compilers */
           #ifndef __nocfi
           #define __nocfi
           #endif
 
-          /* smp_load_acquire might need compat on some 4.4 builds */
-          #ifndef smp_load_acquire
-          #define smp_load_acquire(p) (*(p))
           #endif
-
-          /* kvmalloc/kvfree: introduced 4.12. Use vmalloc-only shim to avoid slab.h dep */
-          #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
-          #include <linux/vmalloc.h>
-          #define kvmalloc(size, flags) vmalloc(size)
-          #define kvzalloc(size, flags) vzalloc(size)
-          #define kvmalloc_array(n, size, flags) vmalloc((n) * (size))
-          #define kvrealloc(p, oldsize, newsize, flags) ({void *_n = vmalloc(newsize); if(_n && (p)) {memcpy(_n, (p), (oldsize)); vfree(p);} _n;})
-          #ifndef kvfree
-          #define kvfree(p) vfree(p)
-          #endif
-          #endif
-
-          #endif /* _KSU_COMPAT44_H */
           C44_EOF
             sed -i 's/^          //' "$COMPAT44"
             COMPAT44_ABS="$(realpath "$COMPAT44")"
-            echo "    Created $COMPAT44 (abs: $COMPAT44_ABS)"
 
-            # Locate KSU Kbuild/Makefile and inject force-include for all subdirs
             KSU_KBUILD=""
             for cand in "$KSU_KERNEL_DIR/Kbuild" "$KSU_KERNEL_DIR/Makefile" "${KSU_DIR}/kernel/Kbuild" "drivers/kernelsu/Kbuild"; do
               if [ -f "$cand" ]; then KSU_KBUILD="$cand"; break; fi
@@ -1240,194 +1123,110 @@ jobs:
               } >> "$KSU_KBUILD"
               echo "    ✅ Force-include appended to $KSU_KBUILD"
               FIXES=$((FIXES + 1))
-            else
-              echo "::warning::KSU Kbuild not found — force-include not applied"
             fi
           fi
 
-          # === Fix 6: asm/set_memory.h (arm64 split at 4.13) ===
-          # KSU-Next legacy feature/selinux_hide.c includes <asm/set_memory.h>.
-          # On 4.4 set_memory_* live in <asm/cacheflush.h>. Provide a stub header
-          # in the kernel tree so the include resolves for the whole build.
+          # === Fix 6: asm/set_memory.h stub (kernel < 4.13) ===
           if [ "$KV_MAJOR" -lt 4 ] || ([ "$KV_MAJOR" -eq 4 ] && [ "$KV_MINOR" -lt 13 ]); then
-            echo ""
-            echo "  --- Fix 6: asm/set_memory.h stub (kernel < 4.13) ---"
             SM_HDR="arch/arm64/include/asm/set_memory.h"
             if [ ! -f "$SM_HDR" ]; then
               cat > "$SM_HDR" << 'SM_EOF'
           #ifndef _KSU_COMPAT_ASM_SET_MEMORY_H
           #define _KSU_COMPAT_ASM_SET_MEMORY_H
-          /* 4.4 compat: set_memory_* declared in asm/cacheflush.h before 4.13 split */
           #include <asm/cacheflush.h>
           #endif
           SM_EOF
               sed -i 's/^          //' "$SM_HDR"
               echo "    ✅ Created stub $SM_HDR"
               FIXES=$((FIXES + 1))
-            else
-              echo "    (set_memory.h already exists)"
             fi
           fi
 
-          echo ""
           echo "  === Total fixes applied: $FIXES ==="
 
-
-
-      - name: Debug KSU init (add early prints)
+      - name: Backport path_umount into fs/namespace.c (pre-build, avoid link race)
+        if: ${{ inputs.pre_patched_kernel != 'true' }}
         working-directory: kernel_source
         run: |
           set -e
-          INIT_FILE=""
-          for cand in "drivers/kernelsu/core/init.c" "${KSU_DIR}/kernel/core/init.c"; do
-            if [ -f "$cand" ]; then INIT_FILE="$cand"; break; fi
-          done
-          
-          if [ -n "$INIT_FILE" ]; then
-            echo "Patching $INIT_FILE for debug..."
-            sed -i 's|ksu_feature_init();|pr_alert("KSU: INIT ENTERED"); ksu_feature_init(); pr_alert("KSU: feature done");|' "$INIT_FILE"
-            sed -i 's|ksu_lsm_hook_init();|pr_alert("KSU: b4 lsm"); ksu_lsm_hook_init(); pr_alert("KSU: lsm done");|' "$INIT_FILE"
-            sed -i 's|ksu_selinux_hide_init();|pr_alert("KSU: b4 selhide"); ksu_selinux_hide_init(); pr_alert("KSU: selhide done");|' "$INIT_FILE"
-            sed -i 's|ksu_supercalls_init();|pr_alert("KSU: b4 supercall"); ksu_supercalls_init(); pr_alert("KSU: supercall done");|' "$INIT_FILE"
-            sed -i 's|ksu_syscall_hook_manager_init();|pr_alert("KSU: b4 hookmgr"); ksu_syscall_hook_manager_init(); pr_alert("KSU: hookmgr done");|' "$INIT_FILE"
-            sed -i 's|ksu_allowlist_init();|pr_alert("KSU: b4 allowlist"); ksu_allowlist_init(); pr_alert("KSU: allowlist done");|' "$INIT_FILE"
-            sed -i 's|ksu_throne_tracker_init();|pr_alert("KSU: b4 throne"); ksu_throne_tracker_init(); pr_alert("KSU: throne done");|' "$INIT_FILE"
-            grep -c 'pr_alert.*KSU' "$INIT_FILE" && echo "Debug prints injected"
-          else
-            echo "WARNING: init.c not found"
-          fi
+          NS="fs/namespace.c"
+          if [ ! -f "$NS" ]; then echo "::error::$NS missing"; exit 1; fi
 
-      - name: Add /dev/kernelsu misc device (seccomp bypass for 4.4)
-        working-directory: kernel_source
-        run: |
-          set -e
-          echo "=== Adding /dev/kernelsu misc device ==="
-          KSU_SC_DIR=""
-          for cand in "drivers/kernelsu/supercall" "${KSU_DIR}/kernel/supercall"; do
-            if [ -d "$cand" ]; then KSU_SC_DIR="$cand"; break; fi
-          done
-          if [ -z "$KSU_SC_DIR" ]; then echo "ERROR supercall dir not found"; exit 1; fi
-          curl -LSs "https://raw.githubusercontent.com/rianrizkifauzi/C9-Kernel_xiaomi_whyred_44/main/patches/ksu_misc_device.c" -o "$KSU_SC_DIR/ksu_misc_device.c"
-          echo "Copied ksu_misc_device.c to $KSU_SC_DIR"
-          KBUILD=""
-          for cand in "drivers/kernelsu/Kbuild" "${KSU_DIR}/kernel/Kbuild"; do
-            if [ -f "$cand" ]; then KBUILD="$cand"; break; fi
-          done
-          if [ -n "$KBUILD" ]; then
-            echo "obj-y += supercall/ksu_misc_device.o" >> "$KBUILD"
-            echo "Added ksu_misc_device.o to $KBUILD"
-          fi
-          SC_FILE="$KSU_SC_DIR/supercall.c"
-          sed -i '1i extern void ksu_misc_device_init(void);' "$SC_FILE"
-          sed -i '2i extern void ksu_misc_device_exit(void);' "$SC_FILE"
-          sed -i "s/ksu_supercall_dump_commands();/ksu_supercall_dump_commands(); ksu_misc_device_init();/" "$SC_FILE"
-          sed -i "s/ksu_supercall_cleanup_state();/ksu_misc_device_exit(); ksu_supercall_cleanup_state();/" "$SC_FILE"
-          echo "extern void __init ksu_misc_device_init(void);" >> "$KSU_SC_DIR/../ksu.h" 2>/dev/null || true
-          echo "extern void ksu_misc_device_exit(void);" >> "$KSU_SC_DIR/../ksu.h" 2>/dev/null || true
-          echo "Done"
+          python3 - << 'PYEOF'
+          import re
+          ns_path = "fs/namespace.c"
+          src = open(ns_path).read()
 
-      - name: Fix ksu_cred extern (kernel_umount.c needs it with CONFIG_KSU=y)
-        working-directory: kernel_source
-        run: |
-          set -e
-          echo "=== Fixing ksu_cred extern (ALL files) ==="
-          KSU_ROOT=""
-          for cand in "drivers/kernelsu" "${KSU_DIR}/kernel"; do
-            if [ -d "$cand" ]; then KSU_ROOT="$cand"; break; fi
-          done
-          if [ -n "$KSU_ROOT" ]; then
-            for f in $(grep -rl "ksu_cred" "$KSU_ROOT" --include="*.c" 2>/dev/null); do
-              if ! grep -q "extern struct cred .ksu_cred" "$f"; then
-                sed -i '1i extern struct cred *ksu_cred;' "$f"
-                sed -i '1i #include <linux/cred.h>' "$f"
-                echo "  Fixed ksu_cred in $f"
-              fi
-            done
-          fi
-          echo ""
-          echo "=== Fix extras.c ksu_security_secctx_to_secid ==="
-          EXTRAS=""
-          for cand in "drivers/kernelsu/extras.c" "${KSU_DIR}/kernel/extras.c"; do
-            if [ -f "$cand" ]; then EXTRAS="$cand"; break; fi
-          done
-          if [ -n "$EXTRAS" ]; then
-            if ! grep -q "ksu_security_secctx_to_secid" "$EXTRAS" | head -1 | grep -q "^int"; then
-              sed -i '1i int ksu_security_secctx_to_secid(const char *secdata, u32 seclen, u32 *secid);' "$EXTRAS"
-              echo "Added ksu_security_secctx_to_secid declaration to $EXTRAS"
-            fi
-          fi
-          echo ""
-          echo "=== Force-include ksu.h for ALL KSU files ==="
-          KBUILD=""
-          for cand in "drivers/kernelsu/Kbuild" "${KSU_DIR}/kernel/Kbuild"; do
-            if [ -f "$cand" ]; then KBUILD="$cand"; break; fi
-          done
-          if [ -n "$KBUILD" ]; then
-            KSU_H=""
-            for cand in "drivers/kernelsu/include/ksu.h" "${KSU_DIR}/kernel/include/ksu.h"; do
-              if [ -f "$cand" ]; then KSU_H="$(realpath $cand)"; break; fi
-            done
-            KSU_INC=""
-            for cand in "drivers/kernelsu/include" "${KSU_DIR}/kernel/include"; do
-              if [ -d "$cand" ]; then KSU_INC="$(realpath $cand)"; break; fi
-            done
-            if [ -n "$KSU_H" ]; then
-              echo "ccflags-y += -I$KSU_INC -include $KSU_H" >> "$KBUILD"
-              echo "subdir-ccflags-y += -I$KSU_INC -include $KSU_H" >> "$KBUILD"
-              echo "Force-include ksu.h ($KSU_H) added to $KBUILD"
-            fi
-          fi
+          anchor = re.search(r'^static bool is_mnt_ns_file', src, re.M)
+          if not anchor:
+              print("::warning::is_mnt_ns_file anchor not found; appending to EOF")
 
-      - name: Force CONFIG_KSU in .config (olddefconfig drops it)
-        working-directory: kernel_source
-        run: |
-          set -e
-          echo "=== Problem: make olddefconfig drops CONFIG_KSU ==="
-          echo "=== Solution: inject directly into out/.config after defconfig ==="
-          
-          # First do defconfig
-          make O=out ARCH=arm64 ${DCFG} 2>&1 | tail -3
-          
-          # Force inject KSU configs into .config
+          can_umount = """static int can_umount(const struct path *path, int flags)
           {
-            echo ""
-            echo "# KSU forced injection"
-            echo "CONFIG_KSU=y"
-            echo "CONFIG_KSU_DEBUG=y"
-            echo "CONFIG_KSU_MANUAL_HOOK=y"
-            echo "# CONFIG_KSU_KPROBES_HOOK is not set"
-            echo "CONFIG_OVERLAY_FS=y"
-          } >> out/.config
-          
-          # Run olddefconfig to resolve deps
-          make O=out ARCH=arm64 olddefconfig 2>&1 | tail -3
-          
-          # Verify
-          echo "=== Verify KSU in final .config ==="
-          grep "CONFIG_KSU" out/.config || echo "STILL NOT THERE"
-          grep "CONFIG_OVERLAY" out/.config | head -2
-          
-          # Also force via Kbuild CFLAGS as backup
-          KBUILD_FILE=""
-          for cand in "drivers/kernelsu/Kbuild" "${KSU_DIR}/kernel/Kbuild"; do
-            if [ -f "$cand" ]; then KBUILD_FILE="$cand"; break; fi
-          done
-          
-          if [ -n "$KBUILD_FILE" ]; then
-            if ! grep -q "DCONFIG_KSU=1" "$KBUILD_FILE"; then
-              echo "" >> "$KBUILD_FILE"
-              echo "# Force CONFIG_KSU via ccflags (defconfig workaround)" >> "$KBUILD_FILE"
-              echo "ccflags-y += -DCONFIG_KSU=1" >> "$KBUILD_FILE"
-              echo "ccflags-y += -DCONFIG_KSU_MANUAL_HOOK=1" >> "$KBUILD_FILE"
-              echo "ccflags-y += -DCONFIG_KSU_DEBUG=1" >> "$KBUILD_FILE"
-              echo "Forced CONFIG_KSU via Kbuild ccflags in $KBUILD_FILE"
-            fi
-          fi
-          
-          # Also force in the MAIN kernel Makefile CFLAGS
-          echo "CFLAGS_MODULE += -DCONFIG_KSU=1" >> Makefile
-          echo "CFLAGS_KERNEL += -DCONFIG_KSU=1 -DCONFIG_KSU_MANUAL_HOOK=1 -DCONFIG_KSU_DEBUG=1" >> Makefile
-          echo "Forced CONFIG_KSU in main Makefile CFLAGS"
+          \tstruct mount *mnt = real_mount(path->mnt);
+          \tif (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
+          \t\treturn -EINVAL;
+          \tif (!may_mount())
+          \t\treturn -EPERM;
+          \tif (path->dentry != path->mnt->mnt_root)
+          \t\treturn -EINVAL;
+          \tif (!check_mnt(mnt))
+          \t\treturn -EINVAL;
+          \tif (mnt->mnt.mnt_flags & MNT_LOCKED)
+          \t\treturn -EINVAL;
+          \tif (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
+          \t\treturn -EPERM;
+          \treturn 0;
+          }
+          """
+
+          path_umount = """int path_umount(struct path *path, int flags)
+          {
+          \tstruct mount *mnt = real_mount(path->mnt);
+          \tint ret;
+          \tret = can_umount(path, flags);
+          \tif (!ret)
+          \t\tret = do_umount(mnt, flags);
+          \tdput(path->dentry);
+          \tmntput_no_expire(mnt);
+          \treturn ret;
+          }
+          """
+          can_umount = "\n".join(l[10:] if l.startswith(" "*10) else l for l in can_umount.splitlines()) + "\n"
+          path_umount = "\n".join(l[10:] if l.startswith(" "*10) else l for l in path_umount.splitlines()) + "\n"
+
+          inject = ""
+          if not re.search(r'^static int can_umount', src, re.M):
+              inject += can_umount + "\n"
+          if not re.search(r'^int path_umount', src, re.M):
+              inject += path_umount + "\n"
+
+          if inject:
+              if anchor:
+                  pos = anchor.start()
+                  src = src[:pos] + inject + src[pos:]
+              else:
+                  src = src + "\n" + inject
+              open(ns_path, "w").write(src)
+              print("Injected can_umount/path_umount into", ns_path)
+
+          try:
+              ih = open("fs/internal.h").read()
+              if not re.search(r'^int path_umount', ih, re.M):
+                  m = re.search(r'^extern void __init mnt_init.*$', ih, re.M)
+                  decl = "int path_umount(struct path *path, int flags);\n"
+                  if m:
+                      e = m.end()
+                      ih = ih[:e] + "\n" + decl + ih[e:]
+                  else:
+                      ih = ih + "\n" + decl
+                  open("fs/internal.h", "w").write(ih)
+                  print("Added path_umount decl to fs/internal.h")
+          except FileNotFoundError:
+              print("::warning::fs/internal.h not found")
+          PYEOF
+
+          grep -n "^int path_umount\|^static int can_umount" "$NS"
 
       - name: Build kernel
         working-directory: kernel_source
@@ -1450,77 +1249,73 @@ jobs:
           echo ""
 
           MAKE_DCFG=$(basename "${DCFG_NAME}")
+          if echo "${DCFG_NAME}" | grep -q '^vendor/'; then
+            cp "arch/arm64/configs/${DCFG_NAME}" "arch/arm64/configs/${MAKE_DCFG}"
+          fi
           echo "=== Generating .config from ${MAKE_DCFG} ==="
           make O=out ARCH=arm64 "${MAKE_DCFG}" 2>&1 | tee -a build.log
+
           # Fix empty CPU masks for sdm660-perf (MIUI) defconfig
           if grep -q 'LITTLE_CPU_MASK=""' out/.config 2>/dev/null || grep -q "LITTLE_CPU_MASK=$" out/.config 2>/dev/null; then
             echo "Fixing empty CPU masks for sdm660-perf..."
             sed -i 's/CONFIG_LITTLE_CPU_MASK=.*/CONFIG_LITTLE_CPU_MASK=39/' out/.config
             sed -i 's/CONFIG_BIG_CPU_MASK=.*/CONFIG_BIG_CPU_MASK=192/' out/.config
           fi
-          # Fix bpf.h missing function body (sdm660-perf enables different BPF config)
-          python3 -c "
-          import re
-          with open('include/linux/bpf.h','r') as f: c=f.read()
-          old='static inline struct bpf_prog *bpf_prog_inc(struct bpf_prog *prog)\n\n'
-          new='static inline struct bpf_prog *bpf_prog_inc(struct bpf_prog *prog)\n{\n\treturn prog;\n}\n\n'
+          # Fix bpf.h missing function body (sdm660-perf compat)
+          python3 << 'PYEOF'
+          with open('include/linux/bpf.h', 'r') as f:
+              c = f.read()
+          old = 'static inline struct bpf_prog *bpf_prog_inc(struct bpf_prog *prog)\n\n'
+          new = 'static inline struct bpf_prog *bpf_prog_inc(struct bpf_prog *prog)\n{\n\treturn prog;\n}\n\n'
           if old in c:
-            print('Fixing bpf.h missing bpf_prog_inc body...')
-            c=c.replace(old,new)
-            with open('include/linux/bpf.h','w') as f: f.write(c)
-          else:
-            print('bpf.h OK, no fix needed')
-          "
-          # Auto-resolve new config options (non-interactive)
-          echo "=== .config KSU check before build ===" && grep "CONFIG_KSU" out/.config | head -5 && make O=out ARCH=arm64 olddefconfig 2>&1 | tee -a build.log && echo "=== .config KSU check AFTER olddefconfig ===" && grep "CONFIG_KSU" out/.config | head -5
+              print('Fixing bpf.h missing bpf_prog_inc body...')
+              c = c.replace(old, new)
+              with open('include/linux/bpf.h', 'w') as f:
+                  f.write(c)
+          PYEOF
+
+          make O=out ARCH=arm64 olddefconfig 2>&1 | tee -a build.log
+          echo "=== Verify KSU in final out/.config ==="
+          grep "CONFIG_KSU" out/.config || true
+          if ! grep -q "CONFIG_KSU=y" out/.config; then
+            echo "::error::CONFIG_KSU=y missing from out/.config!"
+            exit 1
+          fi
 
           echo ""
           echo "=== Building kernel (Clang+GNU-LD hybrid for 4.4 compat) ==="
           echo "KernelSU repo: ${{ inputs.ksun_repo }}"
           echo "Hook mode: ${KSU_HOOK_MODE}"
 
-          # NOTE: Kernel 4.4 doesn't play nice with ld.lld (empty built-in.o issue).
-          # Use Clang for compile but GNU ld (from binutils) for link.
-          # Exception: Full LTO requires ld.lld (GNU ld can't handle LTO bitcode).
-
-          # === LTO + Polly flags ===
           EXTRA_KCFLAGS=""
           LINKER_OVERRIDE=""
           LTO_MODE="${{ inputs.enable_lto }}"
           POLLY_ENABLED="${{ inputs.enable_polly }}"
 
+          if [ "${{ inputs.use_llvm_linker }}" = "true" ]; then
+            echo "🔗 Using LLD (LLVM linker) instead of GNU ld"
+            LINKER_OVERRIDE="LD=ld.lld LLVM=1 LLVM_IAS=1"
+          fi
+
           if [ "$LTO_MODE" = "thin" ]; then
-            echo "⚡ ThinLTO enabled"
-            echo "⚠️  NOTE: Kernel 4.4 requires Makefile backport for LTO. If build fails, use 'off'."
             EXTRA_KCFLAGS="$EXTRA_KCFLAGS -flto=thin -fvisibility=hidden"
             LINKER_OVERRIDE="LD=ld.lld LLVM=1 LLVM_IAS=1"
           elif [ "$LTO_MODE" = "full" ]; then
-            echo "⚡ Full LTO enabled (slow build, max optimize)"
-            echo "⚠️  NOTE: Kernel 4.4 requires Makefile backport for LTO. If build fails, use 'off'."
             EXTRA_KCFLAGS="$EXTRA_KCFLAGS -flto -fvisibility=hidden"
             LINKER_OVERRIDE="LD=ld.lld LLVM=1 LLVM_IAS=1"
           fi
 
           if [ "$POLLY_ENABLED" = "true" ]; then
-            echo "⚡ LLVM Polly optimizer enabled"
             EXTRA_KCFLAGS="$EXTRA_KCFLAGS -mllvm -polly -mllvm -polly-vectorizer=stripmine -mllvm -polly-run-dce"
           fi
 
-          if [ -n "$EXTRA_KCFLAGS" ]; then
-            echo "  KCFLAGS: $EXTRA_KCFLAGS"
-          fi
-
-          # For LTO builds: need to disable host tool compilation with LTO flags
-          # by building scripts separately without KCFLAGS
           if [ "$LTO_MODE" != "off" ] && [ -n "$LTO_MODE" ]; then
-            echo "=== Pre-build: compile scripts without LTO ==="
             make O=out ARCH=arm64 \
               CC="ccache clang" \
               CLANG_TRIPLE=aarch64-linux-gnu- \
               CROSS_COMPILE=aarch64-linux-gnu- \
               CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
               scripts 2>&1 | tee -a build.log
-            echo "=== Scripts built, now building kernel with LTO ==="
           fi
 
           make O=out ARCH=arm64 \
@@ -1563,22 +1358,97 @@ jobs:
 
           cp "kernel_source/${KERNEL_IMAGE}" AnyKernel3/
 
-          # Copy DTBs if present
           for f in kernel_source/out/arch/arm64/boot/dtbo.img \
                    kernel_source/out/arch/arm64/boot/dts/qcom/*.dtb; do
             [ -f "$f" ] && cp "$f" AnyKernel3/ || true
           done
 
-          # San-Kernel style naming: C9-Kernel-<Codename>-R<Ver>-<Device>-KSUN.zip
-          # Example: C9-Kernel-Genesis-R1.0-Whyred-KSUN.zip
+          if [ "${{ inputs.include_fbe_ksud }}" = "true" ]; then
+            echo "=== Downloading ksud v3.4.2 for FBE system install ==="
+            KSUD_URL="https://github.com/${{ inputs.ksun_repo }}/releases/download/v3.4.2/ksud-aarch64-linux-android"
+            if ! curl -fsSL -o AnyKernel3/ksud "${KSUD_URL}" 2>/dev/null; then
+              KSUD_URL="https://github.com/${{ inputs.ksun_repo }}/releases/latest/download/ksud-aarch64-linux-android"
+              curl -fsSL -o AnyKernel3/ksud "${KSUD_URL}" 2>/dev/null || true
+            fi
+            if [ -f AnyKernel3/ksud ]; then
+              chmod 755 AnyKernel3/ksud
+              python3 << 'PYEOF'
+          import textwrap
+          rc_content = textwrap.dedent("""\
+          service ksud-post-fs-data /system/bin/ksud post-fs-data
+              user root
+              seclabel u:r:ksu:s0
+              oneshot
+              disabled
+          service ksud-services /system/bin/ksud services
+              user root
+              seclabel u:r:ksu:s0
+              oneshot
+              disabled
+          service ksud-boot-completed /system/bin/ksud boot-completed
+              user root
+              seclabel u:r:ksu:s0
+              oneshot
+              disabled
+          on post-fs-data
+              start ksud-post-fs-data
+          on zygote-start
+              start ksud-services
+          on property:vold.decrypt=trigger_restart_framework
+              start ksud-services
+          on property:sys.boot_completed=1
+              start ksud-boot-completed
+          """)
+          with open("AnyKernel3/ksud.rc", "w") as f:
+              f.write(rc_content)
+
+          fbe_block = textwrap.dedent("""\
+          ui_print " ";
+          ui_print "Installing ksud to /system...";
+          mount /system 2>/dev/null;
+          mount -o rw,remount /system 2>/dev/null;
+          mount -o rw,remount /system_root 2>/dev/null;
+          if [ -d /system_root/system ]; then
+            SYSBIN=/system_root/system/bin;
+            SYSINIT=/system_root/system/etc/init;
+          elif [ -d /system/bin ]; then
+            SYSBIN=/system/bin;
+            SYSINIT=/system/etc/init;
+          fi;
+          if [ -n "$SYSBIN" ]; then
+            cp -f $AKHOME/ksud $SYSBIN/ksud;
+            chmod 755 $SYSBIN/ksud;
+            chown 0:2000 $SYSBIN/ksud;
+            chcon u:object_r:system_file:s0 $SYSBIN/ksud;
+            mkdir -p $SYSINIT;
+            cp -f $AKHOME/ksud.rc $SYSINIT/ksud.rc;
+            chmod 644 $SYSINIT/ksud.rc;
+            chown 0:0 $SYSINIT/ksud.rc;
+            chcon u:object_r:system_file:s0 $SYSINIT/ksud.rc;
+            mkdir -p /data/adb;
+            cp -f $AKHOME/ksud /data/adb/ksud;
+            chmod 755 /data/adb/ksud;
+            chown 0:0 /data/adb/ksud;
+          fi;
+          """)
+          aksh = "AnyKernel3/anykernel.sh"
+          with open(aksh, "r") as f:
+              content = f.read()
+          if "flash_boot;" in content:
+              content = content.replace("flash_boot;", fbe_block + "\nflash_boot;")
+              with open(aksh, "w") as f:
+                  f.write(content)
+          PYEOF
+            fi
+          fi
+
           DEVICE_CODENAME=$(basename "${DCFG_NAME}" | sed 's|_defconfig$||; s|-perf_defconfig$||; s|-perf$||')
           echo "DEVICE_CODENAME=${DEVICE_CODENAME}" >> $GITHUB_ENV
-          # Capitalize first letter for device label (whyred -> Whyred)
           DEVICE_LABEL=$(echo "${DEVICE_CODENAME}" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')
           KERNEL_CODENAME="${{ inputs.kernel_codename }}"
           KERNEL_RELVER="${{ inputs.kernel_relver }}"
           KERNEL_CODENAME="${KERNEL_CODENAME:-Genesis}"
-          KERNEL_RELVER="${KERNEL_RELVER:-R1.0}"
+          KERNEL_RELVER="${KERNEL_RELVER:-R2.0}"
           ZIPNAME="C9-Kernel-${KERNEL_CODENAME}-${KERNEL_RELVER}-${DEVICE_LABEL}-KSUN"
           if [ "${{ inputs.ksun_branch }}" = "next" ] || [ "${{ inputs.ksun_branch }}" = "dev" ]; then
             ZIPNAME="${ZIPNAME}-Next"
@@ -1587,6 +1457,11 @@ jobs:
           fi
           if [ "${{ inputs.enable_susfs }}" = "true" ]; then
             ZIPNAME="${ZIPNAME}-SUSFS"
+          fi
+          if [ "${{ inputs.enable_cid_spoof }}" = "ioctl_only" ]; then
+            ZIPNAME="${ZIPNAME}-CID"
+          elif [ "${{ inputs.enable_cid_spoof }}" = "full" ]; then
+            ZIPNAME="${ZIPNAME}-CID-Full"
           fi
           if [ "${{ inputs.enable_lto }}" = "thin" ]; then
             ZIPNAME="${ZIPNAME}-ThinLTO"
@@ -1621,7 +1496,8 @@ jobs:
           retention-days: 30
 
       - name: Create Release (cross-repo to C9-Kernel_releases)
-        if: success() && env.OUTZIP != '' && inputs.enable_lto == 'off' && inputs.enable_polly == 'false' && inputs.ksun_branch != 'next' && !contains(inputs.kernel_relver, 'Test')
+        if: false
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.RELEASES_TOKEN }}
@@ -1638,8 +1514,8 @@ jobs:
             _• Compiled using Proton Clang (kdrag0n) latest._
             _• Bump to Linux ${{ env.KERNEL_VERSION }} (CIP-LTS)._
             _• Base on `${{ inputs.kernel_repo }}@${{ inputs.kernel_branch }}` (`${{ env.KERNEL_SHA }}`)._
-            _• Integrate KernelSU-Next (`${{ inputs.ksun_branch }}` @ `${{ env.KSUN_VERSION }}`, forced KSU_VERSION 33129)._
-            _• Apply manual hooks from kucingoranye/kernel_patches (execveat, stat, faccessat, vfs_read, sys_reboot, selinux NNP bypass)._
+            _• Integrate KernelSU-Next (`${{ inputs.ksun_branch }}` @ `${{ env.KSUN_VERSION }}`, KSU_VERSION=${{ env.FORCED_KSU_VERSION }})._
+            _• Apply manual hooks via `${{ inputs.hook_strategy }}` (execveat, stat, faccessat, sys_read, sys_reboot, selinux NNP bypass)._
             _• Backport `path_umount` from kernel 5.10.9 by backslashxx (KSUN driver requirement)._
             _• AnyKernel3 flashable zip with C9 banner._
             _• Build identity: JorianPonomaref@whyred-actions._
@@ -1647,8 +1523,7 @@ jobs:
 
             Tested on:
             _• Xiaomi Whyred (Redmi Note 5 Pro / SDM636)._
-            _• KernelSU-Next Manager v3.2.0-spoofed (33129) → Working._
-            _• Zygisk Next 1.3.4-746 → daemon running, both zygote injected._
+            _• Target Manager: KernelSU-Next Manager v3.4.2+ (KSU_VERSION=${{ env.FORCED_KSU_VERSION }})._
 
             Full changelog : [CHANGELOG.md](https://github.com/rianrizkifauzi/C9-Kernel_xiaomi_whyred_44/blob/main/CHANGELOG.md)
             Build pipeline : [Run #${{ github.run_number }}](https://github.com/rianrizkifauzi/C9-Kernel_xiaomi_whyred_44/actions/runs/${{ github.run_id }})
