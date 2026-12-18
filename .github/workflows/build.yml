@@ -445,6 +445,9 @@ jobs:
               ksu_allow(db, "zygote", "app_data_file", "dir", ALL);
               ksu_allow(db, "zygote", "apk_data_file", "file", ALL);
               ksu_allow(db, "zygote", "apk_data_file", "dir", ALL);
+              ksu_type(db, "unshare_lock_file", "file_type");
+              ksu_allow(db, "zygote", "unshare_lock_file", "file", ALL);
+              ksu_allow(db, "init", KERNEL_SU_FILE, "file", ALL);
               ksu_allow(db, "init", "adb_data_file", "file", "execute");
               ksu_allow(db, "init", "adb_data_file", "file", "execute_no_trans");
               ksu_allow(db, "init", "tmpfs", "dir", ALL);
@@ -452,7 +455,16 @@ jobs:
               marker = '    ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");'
               if marker in content:
                   content = content.replace(marker, marker + "\n" + inject_body, 1)
-                  with open(rules_c, "w") as f: f.write(content)
+          # Fix SELinux AVC seqno mismatch storm (seqno 1 < latest_notif 2) on pre-4.19 kernels
+          if os.path.isfile("security/selinux/ss/services.c"):
+              svc_src = open("security/selinux/ss/services.c", errors="replace").read()
+              if "ksu_inc_selinux_seqno" in svc_src and "static u32 ksu_avc_seqno = 1;" in content:
+                  content = content.replace(
+                      "static u32 ksu_avc_seqno = 1;\n\tu32 seqno = ++ksu_avc_seqno;",
+                      "extern u32 ksu_inc_selinux_seqno(void);\n\tu32 seqno = ksu_inc_selinux_seqno();"
+                  )
+                  print("PATCHED rules.c: synced reset_avc_cache seqno with latest_granting")
+          with open(rules_c, "w") as f: f.write(content)
           PYEOF
 
       - name: Fix KSU-Next header compat for kernel 4.4
@@ -665,6 +677,17 @@ jobs:
                   with open(lsm_c, "w") as f:
                       f.write(src)
                   print("PATCHED hook/lsm_hooks.c: track_throne(false)")
+
+          # 3b. Fix legacy "u:r:su:s0" reference in extras.c (avc_spoof) to "u:r:ksu:s0"
+          extras_c = os.path.join(root, "extras.c")
+          if os.path.isfile(extras_c):
+              with open(extras_c, "r") as f:
+                  src = f.read()
+              if '"u:r:su:s0"' in src:
+                  src = src.replace('"u:r:su:s0"', '"u:r:ksu:s0"')
+                  with open(extras_c, "w") as f:
+                      f.write(src)
+                  print("PATCHED extras.c: u:r:su:s0 -> u:r:ksu:s0")
 
           # 4. Sanity check: fail fast if any direct 4-arg kernel_read/kernel_write remains
           leftover = []
