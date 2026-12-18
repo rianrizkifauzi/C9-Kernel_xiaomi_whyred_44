@@ -328,6 +328,11 @@ jobs:
             if [ -f "$d" ]; then DISPATCH="$d"; break; fi
           done
 
+          if [ -n "$UAPI_HEADER" ] && grep -q "KERNEL_SU_UAPI_VERSION" "$UAPI_HEADER"; then
+            sed -i 's/^#define KERNEL_SU_UAPI_VERSION .*/#define KERNEL_SU_UAPI_VERSION 5/' "$UAPI_HEADER"
+            echo "Set KERNEL_SU_UAPI_VERSION=5 in $UAPI_HEADER for Manager v3.4.2 compat"
+          fi
+
           if [ -n "$UAPI_HEADER" ] && grep -q "KERNEL_SU_UAPI_VERSION" "$UAPI_HEADER" && grep -q "KSU_IOCTL_GET_INFO_LEGACY" "$UAPI_HEADER"; then
             exit 0
           fi
@@ -339,7 +344,7 @@ jobs:
           if uapi and os.path.isfile(uapi):
               with open(uapi, 'r') as f: content = f.read()
               if 'KERNEL_SU_UAPI_VERSION' not in content:
-                  content = content.replace('#define __KSU_UAPI_SUPERCALL_H', '#define __KSU_UAPI_SUPERCALL_H\n\nstatic const __u32 KERNEL_SU_UAPI_VERSION = 6;')
+                  content = content.replace('#define __KSU_UAPI_SUPERCALL_H', '#define __KSU_UAPI_SUPERCALL_H\n\nstatic const __u32 KERNEL_SU_UAPI_VERSION = 5;')
               if 'uapi_version' not in content:
                   content = content.replace('__u32 features; /* Output: max feature ID supported */', '__u32 features; /* Output: max feature ID supported */\n    __u32 uapi_version; /* Output: KERNEL_SU_UAPI_VERSION */')
               old_get_info = "_IOC(_IOC_READ, 'K', 2, 0)"
